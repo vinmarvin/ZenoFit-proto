@@ -5,7 +5,9 @@ extends MechanicBase
 ## Handles Set 1 -> calm transition -> Set 2 -> completion, plus hand-mode filtering
 ## and tension quality scoring so no two-set logic is duplicated across exercises.
 
-const REPS_PER_SET: int = 12
+## Reps per set for a single-exercise round (~45-60 s); Quick Break uses
+## ZenoEnums.TWO_SET_REPS_QUICK_BREAK (~30 s). Read it via get_reps_per_set().
+const REPS_PER_SET: int = ZenoEnums.TWO_SET_REPS_SINGLE
 const SET_TRANSITION_SECONDS: float = 1.6
 const TENSION_BASE_TOLERANCE_M: float = 0.12
 
@@ -29,15 +31,30 @@ func has_two_set_completion() -> bool:
 func is_exercise_completed() -> bool:
 	return _completed
 
+func get_reps_per_set() -> int:
+	return ZenoEnums.get_two_set_reps(_is_quick_break())
+
+func get_rep_progress() -> Vector2i:
+	var per := get_reps_per_set()
+	if _completed:
+		return Vector2i(per * 2, per * 2)
+	var done := reps_in_set if current_set == 1 else per + reps_in_set
+	if _in_set_transition:
+		done = per
+	return Vector2i(done, per * 2)
+
 func get_set_display_text() -> String:
 	if _completed:
-		return "Set 2 / 2  •  Complete!"
+		return ZenoI18n.pick("Set 2 / 2  •  Complete!", "Set 2 / 2  •  Selesai!")
 	if _in_set_transition:
-		return "Set 1 Complete  •  Next: Set 2 (%s)" % _get_set_direction_label(2)
-	return "Set %d / 2  •  %s (%d/%d)" % [current_set, _get_set_direction_label(current_set), reps_in_set, REPS_PER_SET]
+		return ZenoI18n.pick(
+			"Set 1 Complete  •  Next: Set 2 (%s)",
+			"Set 1 Selesai  •  Lanjut: Set 2 (%s)"
+		) % _get_set_direction_label(2)
+	return "Set %d / 2  •  %s (%d/%d)" % [current_set, _get_set_direction_label(current_set), reps_in_set, get_reps_per_set()]
 
 func _get_set_direction_label(_set_num: int) -> String:
-	return "Active Movement"
+	return ZenoI18n.pick("Active Movement", "Gerakan Aktif")
 
 func _on_set_changed(_new_set: int) -> void:
 	pass
@@ -100,19 +117,25 @@ func _complete_rep(hand: int, elapsed_s: float, rep_label: String) -> void:
 	_reset_tension_accumulator()
 
 	reps_in_set += 1
-	if reps_in_set >= REPS_PER_SET:
+	if reps_in_set >= get_reps_per_set():
 		if current_set == 1:
 			_in_set_transition = true
 			_transition_timer_s = SET_TRANSITION_SECONDS
 			spawn_celebration_vfx(false)
-			status_hint = "Set 1 Complete! Get ready for Set 2: %s" % _get_set_direction_label(2)
+			status_hint = ZenoI18n.pick(
+				"Set 1 Complete! Get ready for Set 2: %s",
+				"Set 1 Selesai! Bersiap untuk Set 2: %s"
+			) % _get_set_direction_label(2)
 		else:
 			_completed = true
 			spawn_celebration_vfx(true)
-			status_hint = "Both sets complete! Great form! +%d" % int(res["combo_points"])
+			status_hint = ZenoI18n.pick(
+				"Both sets complete! Great form! +%d",
+				"Kedua set selesai! Gerakan bagus! +%d"
+			) % int(res["combo_points"])
 	else:
-		var form_tag := "Great Tension!" if high_tension else "Stay on the tension line"
-		status_hint = "%s (%d/%d) • %s +%d" % [rep_label, reps_in_set, REPS_PER_SET, form_tag, int(res["combo_points"])]
+		var form_tag := ZenoI18n.pick("Great Tension!", "Ritme Mantap!") if high_tension else ZenoI18n.pick("Stay on the tension line", "Tetap ikuti garis cahaya")
+		status_hint = "%s (%d/%d) • %s +%d" % [rep_label, reps_in_set, get_reps_per_set(), form_tag, int(res["combo_points"])]
 
 func clear_arena() -> void:
 	if _left_tension_guide != null:

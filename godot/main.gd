@@ -14,8 +14,12 @@ extends XROrigin3D
 var arena_root: Node3D
 var dojo_env_root: Node3D
 var floor_platform: MeshInstance3D
-var left_tip_visual: MeshInstance3D
-var right_tip_visual: MeshInstance3D
+var left_tip_visual: ZenoHandVisual
+var right_tip_visual: ZenoHandVisual
+var _left_pose_basis: Basis = Basis.IDENTITY
+var _right_pose_basis: Basis = Basis.IDENTITY
+var _left_pose_source: String = "controller"
+var _right_pose_source: String = "controller"
 var left_menu_ray: MeshInstance3D
 var right_menu_ray: MeshInstance3D
 var mascot_coach: FloatingMascotCoach
@@ -26,6 +30,16 @@ var auto_pause_monitor: SafetyMonitors.AutoPauseMonitor
 var lean_monitor: SafetyMonitors.LeanMonitor
 var rest_monitor: SafetyMonitors.RestReminderMonitor
 var active_mechanic: MechanicBase = null
+var pause_gesture := ZenoPauseGesture.new()
+var _pause_gesture_lbl: Label3D = null
+
+const COL_LEFT_RAY := Color(0.45, 0.92, 0.80)
+const COL_RIGHT_RAY := Color(0.98, 0.80, 0.42)
+const UI_CLICK_COOLDOWN_S := 0.22
+const TRACKING_VELOCITY_HOLD_S: float = 0.08
+## Once a round is ready to end (rep goal met, or the timed clock hit 0 and the last object
+## resolved) wait this long so the final break/VFX plays, then clear the arena for the rest.
+const ROUND_END_GRACE_S: float = 0.6
 
 var _prev_left_local_spec: Vector3 = Vector3(-0.20, -0.10, 0.35)
 var _curr_left_local_spec: Vector3 = Vector3(-0.20, -0.10, 0.35)
@@ -33,6 +47,12 @@ var _prev_right_local_spec: Vector3 = Vector3(0.20, -0.10, 0.35)
 var _curr_right_local_spec: Vector3 = Vector3(0.20, -0.10, 0.35)
 var _left_world_pos: Vector3 = Vector3(-0.22, 0.95, -0.38)
 var _right_world_pos: Vector3 = Vector3(0.22, 0.95, -0.38)
+var _left_fwd_world: Vector3 = Vector3(0.0, 0.0, -1.0)
+var _right_fwd_world: Vector3 = Vector3(0.0, 0.0, -1.0)
+var _prev_left_tip_spec: Vector3 = Vector3(-0.20, -0.10, 0.35 + ZenoGeometry.HAND_STRIKE_REACH_M)
+var _curr_left_tip_spec: Vector3 = Vector3(-0.20, -0.10, 0.35 + ZenoGeometry.HAND_STRIKE_REACH_M)
+var _prev_right_tip_spec: Vector3 = Vector3(0.20, -0.10, 0.35 + ZenoGeometry.HAND_STRIKE_REACH_M)
+var _curr_right_tip_spec: Vector3 = Vector3(0.20, -0.10, 0.35 + ZenoGeometry.HAND_STRIKE_REACH_M)
 var _left_tracked: bool = true
 var _right_tracked: bool = true
 var _left_roll_deg: float = 0.0
@@ -43,9 +63,23 @@ var _prev_left_pinch: bool = false
 var _prev_right_pinch: bool = false
 var _left_speeds: Array[float] = [0.0, 0.0, 0.0]
 var _right_speeds: Array[float] = [0.0, 0.0, 0.0]
+var _left_tip_speeds: Array[float] = [0.0, 0.0]
+var _right_tip_speeds: Array[float] = [0.0, 0.0]
+var _left_drop_hold_s: float = 0.0
+var _right_drop_hold_s: float = 0.0
 var _prev_head_yaw_deg: float = 0.0
+var _has_prev_head_yaw: bool = false
+var _head_yaw_speeds: Array[float] = [0.0, 0.0, 0.0, 0.0, 0.0]
+var _active_mech_dist_offset_m: float = 0.0
 var _input_lost_timer_s: float = 0.0
+var _round_end_ready_s: float = 0.0
 var _hand_trail_timer_s: float = 0.0
+var _active_ui_hand: int = ZenoEnums.Hand.RIGHT
+var _ui_click_cooldown_s: Dictionary = {ZenoEnums.Hand.LEFT: 0.0, ZenoEnums.Hand.RIGHT: 0.0}
+var _left_ray_mat: StandardMaterial3D = null
+var _right_ray_mat: StandardMaterial3D = null
+var _smoothed_hand_ray_dir: Dictionary = {}
+var _last_xr_diag: String = ""
 
 # Desktop simulator state
 var _sim_left_depth_m: float = 0.45
@@ -59,15 +93,17 @@ var _has_initial_xr_pose: bool = false
 func _ready() -> void:
 	Platform.initialize_platform()
 	Platform.tracking_origin_recentered.connect(_on_tracking_origin_recentered)
+	Platform.app_focus_lost.connect(_on_app_focus_lost)
 	Platform.audio_volume = float(GameFlow.settings.get("audio_volume", 0.8))
 	Platform.haptics_enabled = bool(GameFlow.settings.get("haptics_enabled", true))
+	Platform.set_display_refresh_hz(float(GameFlow.get_display_refresh_hz()))
 
 	_setup_environment_and_nodes()
 	_setup_controllers_and_tips()
 
 	calibration_ctrl = CalibrationController.new(GameFlow.profile)
 	auto_pause_monitor = SafetyMonitors.AutoPauseMonitor.new(0.15, 2.0)
-	lean_monitor = SafetyMonitors.LeanMonitor.new(0.22, 0.50)
+	lean_monitor = SafetyMonitors.LeanMonitor.new(0.28, 0.75)
 	rest_monitor = SafetyMonitors.RestReminderMonitor.new(float(GameFlow.settings.get("rest_reminder_minutes", 8.0)))
 
 	EventBus.state_changed.connect(_on_flow_state_changed)
@@ -140,49 +176,101 @@ func _setup_environment_and_nodes() -> void:
 	add_child(world_ui)
 
 func _setup_controllers_and_tips() -> void:
-	left_tip_visual = _create_hand_tip(Color(0.32, 0.85, 0.72), "LeftHandTip")
-	right_tip_visual = _create_hand_tip(Color(0.95, 0.68, 0.28), "RightHandTip")
+	left_tip_visual = ZenoHandVisual.new()
+	right_tip_visual = ZenoHandVisual.new()
 	add_child(left_tip_visual)
 	add_child(right_tip_visual)
+	left_tip_visual.setup(true)
+	right_tip_visual.setup(false)
 
-	left_menu_ray = _create_menu_ray(left_controller, Color(0.45, 0.88, 0.78, 0.35))
-	right_menu_ray = _create_menu_ray(right_controller, Color(0.95, 0.78, 0.42, 0.35))
+	left_menu_ray = _create_menu_ray("LeftMenuRay", COL_LEFT_RAY)
+	right_menu_ray = _create_menu_ray("RightMenuRay", COL_RIGHT_RAY)
+	_left_ray_mat = left_menu_ray.material_override as StandardMaterial3D
+	_right_ray_mat = right_menu_ray.material_override as StandardMaterial3D
 
 	left_controller.button_pressed.connect(_on_xr_button_pressed.bind(ZenoEnums.Hand.LEFT))
 	right_controller.button_pressed.connect(_on_xr_button_pressed.bind(ZenoEnums.Hand.RIGHT))
 
-func _create_hand_tip(col: Color, tip_name: String) -> MeshInstance3D:
-	var mesh_inst := MeshInstance3D.new()
-	mesh_inst.name = tip_name
-	mesh_inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var sphere_mesh := SphereMesh.new()
-	sphere_mesh.radius = ZenoGeometry.DEFAULT_HAND_TIP_RADIUS_M
-	sphere_mesh.height = ZenoGeometry.DEFAULT_HAND_TIP_RADIUS_M * 2.0
-	sphere_mesh.radial_segments = 12
-	sphere_mesh.rings = 8
-	mesh_inst.mesh = sphere_mesh
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = col
-	mat.emission_enabled = true
-	mat.emission = col * 0.45
-	mesh_inst.material_override = mat
-	return mesh_inst
+func _orient_hand_visual(vis: ZenoHandVisual, world_pos: Vector3, pose_basis: Basis, source: String, dt: float) -> void:
+	if vis == null:
+		return
+	if source == "hand_tracking":
+		vis.place_from_palm(world_pos, pose_basis)
+	else:
+		vis.place_from_controller(world_pos, pose_basis)
+	vis.step_curls(dt)
 
-func _create_menu_ray(ctrl: XRController3D, col: Color) -> MeshInstance3D:
+func _create_menu_ray(ray_name: String, col: Color) -> MeshInstance3D:
 	var ray := MeshInstance3D.new()
+	ray.name = ray_name
 	ray.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var cyl := CylinderMesh.new()
-	cyl.top_radius = 0.003
-	cyl.bottom_radius = 0.003
-	cyl.height = 1.4
+	cyl.top_radius = 0.0025
+	cyl.bottom_radius = 0.0035
+	cyl.height = 1.0
+	cyl.radial_segments = 8
+	cyl.rings = 1
 	ray.mesh = cyl
-	ray.rotation_degrees = Vector3(90.0, 0.0, 0.0)
-	ray.position = Vector3(0.0, 0.0, -0.7)
 	var mat := StandardMaterial3D.new()
-	mat.albedo_color = col
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.albedo_color = Color(col.r, col.g, col.b, 0.42)
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	ray.material_override = mat
-	ctrl.add_child(ray)
+	ray.visible = false
+	add_child(ray)
+	return ray
+
+func _update_menu_ray_visual(
+	ray_mesh: MeshInstance3D,
+	ray_mat: StandardMaterial3D,
+	base_col: Color,
+	ray_data: Dictionary,
+	hit_res: Dictionary,
+	is_pinching: bool
+) -> void:
+	if ray_mesh == null or not bool(ray_data.get("valid", false)):
+		if ray_mesh != null:
+			ray_mesh.visible = false
+		return
+	var origin: Vector3 = ray_data["origin"]
+	var raw_dir: Vector3 = ray_data["dir"]
+	if not origin.is_finite() or not raw_dir.is_finite() or raw_dir.length_squared() < 0.0001:
+		ray_mesh.visible = false
+		return
+	var dir := raw_dir.normalized()
+	var is_hit := bool(hit_res.get("hit", false))
+	var beam_len := clampf(float(hit_res.get("distance", 1.8)), 0.06, 3.0) if is_hit else 1.8
+	var up_ref := Vector3.UP if absf(dir.dot(Vector3.UP)) < 0.98 else Vector3.RIGHT
+	var x_axis := up_ref.cross(dir).normalized()
+	var z_axis := x_axis.cross(dir).normalized()
+	var rot_basis := Basis(x_axis, dir, z_axis).orthonormalized()
+	var scaled_basis := Basis(rot_basis.x, rot_basis.y * beam_len, rot_basis.z)
+	ray_mesh.global_transform = Transform3D(scaled_basis, origin + dir * (beam_len * 0.5))
+	ray_mesh.visible = true
+	if ray_mat != null:
+		var alpha := 0.92 if is_pinching else (0.78 if is_hit else 0.42)
+		ray_mat.albedo_color = Color(base_col.r, base_col.g, base_col.b, alpha)
+
+func _get_smoothed_ui_ray(hand: int, ctrl: XRController3D, mode: int, dt: float) -> Dictionary:
+	var ray := Platform.get_ui_pointer_ray(hand, ctrl, mode, xr_camera.global_transform)
+	if not bool(ray.get("valid", false)):
+		_smoothed_hand_ray_dir.erase(hand)
+		return ray
+	var origin: Vector3 = ray["origin"]
+	var raw_dir: Vector3 = ray["dir"]
+	if not origin.is_finite() or not raw_dir.is_finite() or raw_dir.length_squared() < 0.0001:
+		_smoothed_hand_ray_dir.erase(hand)
+		ray["valid"] = false
+		return ray
+	var dir := raw_dir.normalized()
+	if mode == ZenoEnums.InputMode.HAND_TRACKING:
+		if _smoothed_hand_ray_dir.has(hand) and dt > 0.0:
+			var prev_dir: Vector3 = _smoothed_hand_ray_dir[hand]
+			dir = prev_dir.lerp(dir, clampf(dt * 18.0, 0.0, 1.0)).normalized()
+		_smoothed_hand_ray_dir[hand] = dir
+	else:
+		_smoothed_hand_ray_dir.erase(hand)
+	ray["dir"] = dir
 	return ray
 
 ## Raycast pointers are strictly OFF during ROUND_PLAY.
@@ -214,50 +302,48 @@ func _sync_dojo_floor_transform() -> void:
 	if floor_platform != null:
 		floor_platform.global_position = floor_world
 
-func _get_effective_input_mode() -> int:
-	var in_round := (
+func _is_in_active_round() -> bool:
+	return (
 		GameFlow.current_state == ZenoEnums.AppState.ROUND_INTRO
 		or GameFlow.current_state == ZenoEnums.AppState.ROUND_PLAY
 		or GameFlow.current_state == ZenoEnums.AppState.ROUND_OUTRO
 	)
-	return GameFlow.active_input_mode if in_round else int(GameFlow.settings.get("input_mode", ZenoEnums.InputMode.CONTROLLER))
+
+func _get_effective_input_mode() -> int:
+	if _is_in_active_round():
+		return GameFlow.active_input_mode
+	var preferred := int(GameFlow.settings.get("input_mode", ZenoEnums.InputMode.CONTROLLER))
+	return Platform.resolve_menu_input_mode(left_controller, right_controller, preferred)
 
 func _process(delta: float) -> void:
+	for h in [ZenoEnums.Hand.LEFT, ZenoEnums.Hand.RIGHT]:
+		var cd := float(_ui_click_cooldown_s.get(h, 0.0))
+		if cd > 0.0:
+			_ui_click_cooldown_s[h] = maxf(0.0, cd - delta)
+
 	_handle_desktop_simulator_input(delta)
 	_sync_xr_camera_body_frame()
 	var mode := _get_effective_input_mode()
 	_update_tracked_poses(delta, mode)
-
-	var allow_ray := is_ui_raycast_enabled()
-	var show_ctrl_ray := allow_ray and Platform.is_xr_active and mode == ZenoEnums.InputMode.CONTROLLER
-	if left_menu_ray != null:
-		left_menu_ray.visible = show_ctrl_ray and _left_tracked
-	if right_menu_ray != null:
-		right_menu_ray.visible = show_ctrl_ray and _right_tracked
+	_update_pause_gesture(delta)
 
 	var active_hand_view := (
 		GameFlow.current_state == ZenoEnums.AppState.CALIBRATION
-		or GameFlow.current_state == ZenoEnums.AppState.ROUND_INTRO
-		or GameFlow.current_state == ZenoEnums.AppState.ROUND_PLAY
-		or GameFlow.current_state == ZenoEnums.AppState.ROUND_OUTRO
+		or _is_in_active_round()
 	)
+	var uses_hands_now := (GameFlow.current_state != ZenoEnums.AppState.ROUND_PLAY) or (active_mechanic == null) or active_mechanic.requires_hand_tracking()
 	if left_tip_visual != null:
-		left_tip_visual.visible = (_left_tracked and Platform.is_xr_active) or (not Platform.is_xr_active and (active_hand_view or Input.is_key_pressed(KEY_Q)))
-		left_tip_visual.global_position = _left_world_pos
+		left_tip_visual.visible = uses_hands_now and ((_left_tracked and Platform.is_xr_active) or (not Platform.is_xr_active and (active_hand_view or Input.is_key_pressed(KEY_Q))))
+		_orient_hand_visual(left_tip_visual, _left_world_pos, _left_pose_basis, _left_pose_source, delta)
 	if right_tip_visual != null:
-		right_tip_visual.visible = (_right_tracked and Platform.is_xr_active) or (not Platform.is_xr_active and (active_hand_view or Input.is_key_pressed(KEY_E)))
-		right_tip_visual.global_position = _right_world_pos
+		right_tip_visual.visible = uses_hands_now and ((_right_tracked and Platform.is_xr_active) or (not Platform.is_xr_active and (active_hand_view or Input.is_key_pressed(KEY_E))))
+		_orient_hand_visual(right_tip_visual, _right_world_pos, _right_pose_basis, _right_pose_source, delta)
 
 	_sync_dojo_floor_transform()
 	GameFlow.advance_round_timer(delta)
 
-	var in_round_state := (
-		GameFlow.current_state == ZenoEnums.AppState.ROUND_INTRO
-		or GameFlow.current_state == ZenoEnums.AppState.ROUND_PLAY
-		or GameFlow.current_state == ZenoEnums.AppState.ROUND_OUTRO
-	)
 	if arena_root != null:
-		arena_root.visible = in_round_state
+		arena_root.visible = _is_in_active_round()
 
 	if GameFlow.current_state == ZenoEnums.AppState.ROUND_PLAY:
 		_evaluate_safety_monitors(delta)
@@ -269,9 +355,28 @@ func _process(delta: float) -> void:
 			var head_fwd_spec := GameFlow.body_frame.rotate_world_to_local_spec(
 				SpecSpace.to_spec(-xr_camera.global_transform.basis.z)
 			)
-			var head_yaw_deg := rad_to_deg(atan2(head_fwd_spec.x, maxf(0.01, head_fwd_spec.z)))
-			var head_speed_deg_s := absf(head_yaw_deg - _prev_head_yaw_deg) / maxf(0.001, delta)
+			var head_yaw_deg := rad_to_deg(atan2(head_fwd_spec.x, head_fwd_spec.z))
+			var inst_head_speed_deg_s := 0.0
+			if _has_prev_head_yaw and delta > 0.0 and delta <= 0.25:
+				var dyaw := absf(wrapf(head_yaw_deg - _prev_head_yaw_deg, -180.0, 180.0))
+				inst_head_speed_deg_s = dyaw / maxf(0.001, delta)
+				_head_yaw_speeds.pop_front()
+				_head_yaw_speeds.append(inst_head_speed_deg_s)
 			_prev_head_yaw_deg = head_yaw_deg
+			_has_prev_head_yaw = true
+			var head_speed_deg_s := _get_smoothed_speed(_head_yaw_speeds)
+
+			var inv_dt := 1.0 / maxf(0.001, delta)
+			var inst_tip_l := _curr_left_tip_spec.distance_to(_prev_left_tip_spec) * inv_dt
+			var inst_tip_r := _curr_right_tip_spec.distance_to(_prev_right_tip_spec) * inv_dt
+			active_mechanic.set_strike_kinematics(
+				_prev_left_tip_spec,
+				_curr_left_tip_spec,
+				maxf(inst_tip_l, _get_smoothed_speed(_left_tip_speeds)),
+				_prev_right_tip_spec,
+				_curr_right_tip_spec,
+				maxf(inst_tip_r, _get_smoothed_speed(_right_tip_speeds))
+			)
 
 			active_mechanic.update_mechanic(
 				delta,
@@ -287,8 +392,7 @@ func _process(delta: float) -> void:
 				_left_roll_deg,
 				_right_roll_deg
 			)
-			if active_mechanic.has_two_set_completion() and active_mechanic.is_exercise_completed():
-				GameFlow.complete_active_round()
+			_step_round_end(delta)
 			_update_hand_motion_trails(delta)
 
 	mascot_coach.update_coach(
@@ -308,21 +412,42 @@ func _process(delta: float) -> void:
 
 	if is_ui_raycast_enabled():
 		if Platform.is_xr_active:
-			var ui_ray := Platform.get_ui_pointer_ray(
-				ZenoEnums.Hand.RIGHT if _right_tracked else ZenoEnums.Hand.LEFT,
-				right_controller if _right_tracked else left_controller,
-				mode
-			)
-			if bool(ui_ray["valid"]):
-				world_ui.process_pointer_ray(ui_ray["origin"], ui_ray["dir"], false, false, false)
+			var ray_l := _get_smoothed_ui_ray(ZenoEnums.Hand.LEFT, left_controller, mode, delta)
+			var ray_r := _get_smoothed_ui_ray(ZenoEnums.Hand.RIGHT, right_controller, mode, delta)
+			var hit_l: Dictionary = world_ui.peek_pointer_ray(ray_l["origin"], ray_l["dir"]) if bool(ray_l.get("valid", false)) else {"hit": false}
+			var hit_r: Dictionary = world_ui.peek_pointer_ray(ray_r["origin"], ray_r["dir"]) if bool(ray_r.get("valid", false)) else {"hit": false}
+			_update_menu_ray_visual(left_menu_ray, _left_ray_mat, COL_LEFT_RAY, ray_l, hit_l, _prev_left_pinch)
+			_update_menu_ray_visual(right_menu_ray, _right_ray_mat, COL_RIGHT_RAY, ray_r, hit_r, _prev_right_pinch)
+
+			var l_hit := bool(hit_l.get("hit", false))
+			var r_hit := bool(hit_r.get("hit", false))
+			if l_hit and not r_hit:
+				_active_ui_hand = ZenoEnums.Hand.LEFT
+			elif r_hit and not l_hit:
+				_active_ui_hand = ZenoEnums.Hand.RIGHT
+
+			var chosen_ray := ray_l if _active_ui_hand == ZenoEnums.Hand.LEFT else ray_r
+			var chosen_hit := l_hit if _active_ui_hand == ZenoEnums.Hand.LEFT else r_hit
+			if chosen_hit and bool(chosen_ray.get("valid", false)):
+				world_ui.process_pointer_ray(chosen_ray["origin"], chosen_ray["dir"], false, false, false)
 			else:
 				world_ui.hide_pointer_dot()
-		elif not Input.is_key_pressed(KEY_Q) and not Input.is_key_pressed(KEY_E):
-			var mp := get_viewport().get_mouse_position()
-			var r_orig := xr_camera.project_ray_origin(mp)
-			var r_dir := xr_camera.project_ray_normal(mp)
-			world_ui.process_pointer_ray(r_orig, r_dir, Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT), false, false)
+		else:
+			if left_menu_ray != null:
+				left_menu_ray.visible = false
+			if right_menu_ray != null:
+				right_menu_ray.visible = false
+			if not Input.is_key_pressed(KEY_Q) and not Input.is_key_pressed(KEY_E):
+				var mp := get_viewport().get_mouse_position()
+				var r_orig := xr_camera.project_ray_origin(mp)
+				var r_dir := xr_camera.project_ray_normal(mp)
+				world_ui.process_pointer_ray(r_orig, r_dir, Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT), false, false)
 	else:
+		if left_menu_ray != null:
+			left_menu_ray.visible = false
+		if right_menu_ray != null:
+			right_menu_ray.visible = false
+		_smoothed_hand_ray_dir.clear()
 		world_ui.hide_pointer_dot()
 
 ## Anchors BodyFrame ONLY once on initial valid XR pose or during Calibration Step 1 (SEAT_ANCHOR).
@@ -343,34 +468,159 @@ func _update_tracked_poses(dt: float, input_mode: int) -> void:
 
 	_left_tracked = bool(pose_l.get("tracked", true))
 	_right_tracked = bool(pose_r.get("tracked", true))
-	_left_world_pos = pose_l.get("origin_world", left_controller.global_position)
-	_right_world_pos = pose_r.get("origin_world", right_controller.global_position)
-	_left_roll_deg = float(pose_l.get("roll_deg", 0.0)) if Platform.is_xr_active else _sim_wrist_roll_deg
-	_right_roll_deg = float(pose_r.get("roll_deg", 0.0)) if Platform.is_xr_active else _sim_wrist_roll_deg
+	var raw_left_pos: Vector3 = pose_l.get("origin_world", _left_world_pos)
+	var raw_right_pos: Vector3 = pose_r.get("origin_world", _right_world_pos)
+	if raw_left_pos.is_finite():
+		_left_world_pos = raw_left_pos
+	if raw_right_pos.is_finite():
+		_right_world_pos = raw_right_pos
+	var raw_fwd_l: Vector3 = pose_l.get("forward_world", _left_fwd_world)
+	var raw_fwd_r: Vector3 = pose_r.get("forward_world", _right_fwd_world)
+	if raw_fwd_l.is_finite() and raw_fwd_l.length_squared() > 0.0001:
+		_left_fwd_world = raw_fwd_l.normalized()
+	if raw_fwd_r.is_finite() and raw_fwd_r.length_squared() > 0.0001:
+		_right_fwd_world = raw_fwd_r.normalized()
+	var raw_roll_l := float(pose_l.get("roll_deg", 0.0)) if Platform.is_xr_active else _sim_wrist_roll_deg
+	var raw_roll_r := float(pose_r.get("roll_deg", 0.0)) if Platform.is_xr_active else _sim_wrist_roll_deg
+	# Roll is undefined (NAN) while the hand points straight up/down: hold the last value.
+	if is_finite(raw_roll_l):
+		_left_roll_deg = raw_roll_l
+	if is_finite(raw_roll_r):
+		_right_roll_deg = raw_roll_r
+	_left_pose_source = String(pose_l.get("source", "controller"))
+	_right_pose_source = String(pose_r.get("source", "controller"))
+	var basis_l: Basis = pose_l.get("basis_world", _left_pose_basis)
+	var basis_r: Basis = pose_r.get("basis_world", _right_pose_basis)
+	if basis_l.x.is_finite() and basis_l.y.is_finite() and basis_l.z.is_finite():
+		_left_pose_basis = basis_l
+	if basis_r.x.is_finite() and basis_r.y.is_finite() and basis_r.z.is_finite():
+		_right_pose_basis = basis_r
+	if not Platform.is_xr_active:
+		# Desktop simulator: hands face where the camera looks, roll follows [ / ].
+		var sim_b := Basis(Vector3.UP, deg_to_rad(_sim_cam_yaw_deg)) * Basis(Vector3.BACK, deg_to_rad(-_sim_wrist_roll_deg))
+		_left_pose_basis = sim_b
+		_right_pose_basis = sim_b
+	# Mechanic-driven hand poses: Board Smash = fist; Wide Split = cup the chi orb, fist once charged.
+	var pose_override := MechanicBase.HAND_POSE_NONE
+	if _is_in_active_round() and active_mechanic != null:
+		pose_override = active_mechanic.get_hand_pose_override()
+	var override_curls := PackedFloat32Array()
+	if pose_override == MechanicBase.HAND_POSE_FIST:
+		override_curls = PackedFloat32Array(ZenoHandVisual.FIST_CURLS)
+	elif pose_override == MechanicBase.HAND_POSE_CUP:
+		override_curls = PackedFloat32Array(ZenoHandVisual.CUP_CURLS)
+	if left_tip_visual != null:
+		if not override_curls.is_empty():
+			left_tip_visual.set_target_curls(override_curls)
+		elif pose_l.has("curls"):
+			left_tip_visual.set_target_curls(pose_l["curls"])
+	if right_tip_visual != null:
+		if not override_curls.is_empty():
+			right_tip_visual.set_target_curls(override_curls)
+		elif pose_r.has("curls"):
+			right_tip_visual.set_target_curls(pose_r["curls"])
 	_left_grasping = bool(pose_l.get("grasp", false)) or not Platform.is_xr_active
 	_right_grasping = bool(pose_r.get("grasp", false)) or not Platform.is_xr_active
 
+	if Platform.is_xr_active:
+		var ht_l := Platform.get_hand_tracker(ZenoEnums.Hand.LEFT)
+		var ht_r := Platform.get_hand_tracker(ZenoEnums.Hand.RIGHT)
+		var ht_l_flags := int(ht_l.get_hand_joint_flags(XRHandTracker.HAND_JOINT_PALM)) if ht_l != null else -1
+		var ht_r_flags := int(ht_r.get_hand_joint_flags(XRHandTracker.HAND_JOINT_PALM)) if ht_r != null else -1
+		var diag := "st=%d mode=%d pref=%d L(trk=%s prof=%s htf=%d) R(trk=%s prof=%s htf=%d)" % [
+			GameFlow.current_state,
+			input_mode,
+			int(GameFlow.settings.get("input_mode", ZenoEnums.InputMode.CONTROLLER)),
+			str(_left_tracked),
+			Platform.get_controller_profile(left_controller),
+			ht_l_flags,
+			str(_right_tracked),
+			Platform.get_controller_profile(right_controller),
+			ht_r_flags
+		]
+		if diag != _last_xr_diag:
+			_last_xr_diag = diag
+			print("[XRInput] " + diag)
+
 	var pinch_l := bool(pose_l.get("pinch", false))
 	var pinch_r := bool(pose_r.get("pinch", false))
-	if input_mode == ZenoEnums.InputMode.HAND_TRACKING and Platform.is_xr_active:
-		if pinch_l and not _prev_left_pinch:
-			_on_xr_button_pressed("trigger_click", ZenoEnums.Hand.LEFT)
-		if pinch_r and not _prev_right_pinch:
-			_on_xr_button_pressed("trigger_click", ZenoEnums.Hand.RIGHT)
+	var just_pinch_l := pinch_l and not _prev_left_pinch
+	var just_pinch_r := pinch_r and not _prev_right_pinch
 	_prev_left_pinch = pinch_l
 	_prev_right_pinch = pinch_r
+	if Platform.is_xr_active and is_ui_raycast_enabled():
+		if just_pinch_l:
+			_handle_ui_primary_action(ZenoEnums.Hand.LEFT)
+		if just_pinch_r:
+			_handle_ui_primary_action(ZenoEnums.Hand.RIGHT)
 
 	_prev_left_local_spec = _curr_left_local_spec
 	_prev_right_local_spec = _curr_right_local_spec
 	_curr_left_local_spec = GameFlow.body_frame.from_godot_world(_left_world_pos)
 	_curr_right_local_spec = GameFlow.body_frame.from_godot_world(_right_world_pos)
 
-	var v_l := _curr_left_local_spec.distance_to(_prev_left_local_spec) / maxf(0.001, dt)
-	var v_r := _curr_right_local_spec.distance_to(_prev_right_local_spec) / maxf(0.001, dt)
-	_left_speeds.pop_front()
-	_left_speeds.append(v_l)
-	_right_speeds.pop_front()
-	_right_speeds.append(v_r)
+	var left_tip_world := _left_world_pos + _left_fwd_world * ZenoGeometry.HAND_STRIKE_REACH_M
+	var right_tip_world := _right_world_pos + _right_fwd_world * ZenoGeometry.HAND_STRIKE_REACH_M
+	_prev_left_tip_spec = _curr_left_tip_spec
+	_prev_right_tip_spec = _curr_right_tip_spec
+	_curr_left_tip_spec = GameFlow.body_frame.from_godot_world(left_tip_world)
+	_curr_right_tip_spec = GameFlow.body_frame.from_godot_world(right_tip_world)
+
+	_left_drop_hold_s = _push_hand_velocity(
+		_left_tracked, dt, _left_drop_hold_s,
+		_curr_left_local_spec.distance_to(_prev_left_local_spec),
+		_curr_left_tip_spec.distance_to(_prev_left_tip_spec),
+		_left_speeds, _left_tip_speeds
+	)
+	_right_drop_hold_s = _push_hand_velocity(
+		_right_tracked, dt, _right_drop_hold_s,
+		_curr_right_local_spec.distance_to(_prev_right_local_spec),
+		_curr_right_tip_spec.distance_to(_prev_right_tip_spec),
+		_right_speeds, _right_tip_speeds
+	)
+
+## Rep-based rounds end when the goal is met; timed rounds end only after the clock hit 0 AND
+## the last live object resolved (hit or miss), so the rest starts on an empty screen.
+func _step_round_end(dt: float) -> void:
+	if active_mechanic == null or GameFlow.current_state != ZenoEnums.AppState.ROUND_PLAY:
+		return
+	var ready := false
+	if active_mechanic.is_rep_based():
+		ready = active_mechanic.is_exercise_completed()
+	elif GameFlow.round_winding_down:
+		active_mechanic.begin_wind_down()
+		ready = not active_mechanic.has_pending_interaction()
+	if not ready:
+		_round_end_ready_s = 0.0
+		return
+	_round_end_ready_s += dt
+	if _round_end_ready_s >= ROUND_END_GRACE_S:
+		_round_end_ready_s = 0.0
+		GameFlow.complete_active_round()
+
+func _push_hand_velocity(
+	tracked: bool,
+	dt: float,
+	drop_hold_s: float,
+	dist_base: float,
+	dist_tip: float,
+	base_speeds: Array[float],
+	tip_speeds: Array[float]
+) -> float:
+	if tracked or not Platform.is_xr_active:
+		var inv_dt := 1.0 / maxf(0.001, dt)
+		base_speeds.pop_front()
+		base_speeds.append(dist_base * inv_dt)
+		tip_speeds.pop_front()
+		tip_speeds.append(dist_tip * inv_dt)
+		return 0.0
+	var next_hold := drop_hold_s + maxf(0.0, dt)
+	if next_hold > TRACKING_VELOCITY_HOLD_S:
+		base_speeds.pop_front()
+		base_speeds.append(0.0)
+		tip_speeds.pop_front()
+		tip_speeds.append(0.0)
+	return next_hold
 
 func _get_smoothed_speed(arr: Array[float]) -> float:
 	var sum := 0.0
@@ -378,49 +628,59 @@ func _get_smoothed_speed(arr: Array[float]) -> float:
 		sum += v
 	return sum / float(maxi(1, arr.size()))
 
-func _evaluate_safety_monitors(dt: float) -> void:
-	if auto_pause_monitor.evaluate(
-		_curr_left_local_spec, _curr_right_local_spec,
-		GameFlow.profile.lap_point_from_chest_m, dt,
-		_left_tracked, _right_tracked, -0.15
-	):
-		auto_pause_monitor.reset()
-		GameFlow.pause_session(
-			ZenoEnums.PauseReason.AUTO_PAUSE_LAP,
-			"Hands rested in lap for 2 seconds. Take a breather!"
-		)
-		return
+func _reset_head_yaw_speeds() -> void:
+	_has_prev_head_yaw = false
+	for i in range(_head_yaw_speeds.size()):
+		_head_yaw_speeds[i] = 0.0
 
-	if Platform.is_xr_active:
-		var h_mode := int(GameFlow.settings.get("hand_mode", ZenoEnums.HandMode.BOTH_HANDS))
-		var need_l := (h_mode != ZenoEnums.HandMode.RIGHT_ONLY) and GameFlow.profile.left_enabled
-		var need_r := (h_mode != ZenoEnums.HandMode.LEFT_ONLY) and GameFlow.profile.right_enabled
-		var input_lost := (need_l and not _left_tracked) or (need_r and not _right_tracked)
-		if input_lost:
-			_input_lost_timer_s += dt
-			if _input_lost_timer_s >= 2.5:
+func _evaluate_safety_monitors(dt: float) -> void:
+	var uses_hands := (active_mechanic == null) or active_mechanic.requires_hand_tracking()
+	if uses_hands:
+		if auto_pause_monitor.evaluate(
+			_curr_left_local_spec, _curr_right_local_spec,
+			GameFlow.profile.lap_point_from_chest_m, dt,
+			_left_tracked, _right_tracked, -0.15
+		):
+			auto_pause_monitor.reset()
+			GameFlow.pause_session(
+				ZenoEnums.PauseReason.AUTO_PAUSE_LAP,
+				ZenoI18n.get_pause_message(ZenoEnums.PauseReason.AUTO_PAUSE_LAP, GameFlow.active_input_mode)
+			)
+			return
+
+		if Platform.is_xr_active:
+			var h_mode := int(GameFlow.settings.get("hand_mode", ZenoEnums.HandMode.BOTH_HANDS))
+			var need_l := (h_mode != ZenoEnums.HandMode.RIGHT_ONLY) and GameFlow.profile.left_enabled
+			var need_r := (h_mode != ZenoEnums.HandMode.LEFT_ONLY) and GameFlow.profile.right_enabled
+			var input_lost := (need_l and not _left_tracked) or (need_r and not _right_tracked)
+			if input_lost:
+				_input_lost_timer_s += dt
+				if _input_lost_timer_s >= 2.5:
+					_input_lost_timer_s = 0.0
+					GameFlow.pause_session(
+						ZenoEnums.PauseReason.INPUT_LOST,
+						ZenoI18n.get_pause_message(ZenoEnums.PauseReason.INPUT_LOST, GameFlow.active_input_mode)
+					)
+					return
+			else:
 				_input_lost_timer_s = 0.0
-				GameFlow.pause_session(
-					ZenoEnums.PauseReason.INPUT_LOST,
-					"%s tracking was lost. Reconnect or switch input mode." % ZenoEnums.get_input_mode_name(GameFlow.active_input_mode)
-				)
-				return
-		else:
-			_input_lost_timer_s = 0.0
+	else:
+		auto_pause_monitor.reset()
+		_input_lost_timer_s = 0.0
 
 	var head_local := GameFlow.body_frame.from_godot_world(xr_camera.global_position)
 	if lean_monitor.evaluate(head_local.x, GameFlow.seat_anchor_local_spec.x, dt):
 		lean_monitor.reset()
 		GameFlow.pause_session(
 			ZenoEnums.PauseReason.LEAN_WARNING,
-			"Please return to a centered, upright seated posture."
+			ZenoI18n.get_pause_message(ZenoEnums.PauseReason.LEAN_WARNING, GameFlow.active_input_mode)
 		)
 		return
 
 	if rest_monitor.evaluate(dt):
 		GameFlow.pause_session(
 			ZenoEnums.PauseReason.REST_REMINDER,
-			"Time for a quick breather — relax your shoulders and neck."
+			ZenoI18n.get_pause_message(ZenoEnums.PauseReason.REST_REMINDER, GameFlow.active_input_mode)
 		)
 
 func _on_mascot_poked(_hand: int) -> void:
@@ -436,7 +696,11 @@ func _on_target_hit_feedback(_hand: int, _points: int, streak: int, _is_solid: b
 		or ex == ZenoEnums.ExerciseId.TORSO_TWIST
 	) else "chime"
 	Platform.play_sfx(sfx, streak)
-	_spawn_hit_burst_vfx(_left_world_pos if _hand == ZenoEnums.Hand.LEFT else _right_world_pos, _points, streak, _is_solid)
+	var use_strike := active_mechanic != null and active_mechanic.uses_hand_strike()
+	var base_pos := _left_world_pos if _hand == ZenoEnums.Hand.LEFT else _right_world_pos
+	var fwd_dir := _left_fwd_world if _hand == ZenoEnums.Hand.LEFT else _right_fwd_world
+	var burst_pos := (base_pos + fwd_dir * ZenoGeometry.HAND_STRIKE_REACH_M) if use_strike else base_pos
+	_spawn_hit_burst_vfx(burst_pos, _points, streak, _is_solid)
 
 func _on_target_missed_feedback() -> void:
 	Platform.play_sfx("miss", 0)
@@ -444,14 +708,21 @@ func _on_target_missed_feedback() -> void:
 func _update_hand_motion_trails(dt: float) -> void:
 	if arena_root == null or not is_inside_tree():
 		return
+	if active_mechanic != null and not active_mechanic.requires_hand_tracking():
+		return
 	_hand_trail_timer_s += dt
 	if _hand_trail_timer_s < 0.045:
 		return
 	_hand_trail_timer_s = 0.0
-	if _left_tracked and _get_smoothed_speed(_left_speeds) >= 0.35:
-		_spawn_hand_trail_dot(_left_world_pos, Color(0.32, 0.88, 0.78))
-	if _right_tracked and _get_smoothed_speed(_right_speeds) >= 0.35:
-		_spawn_hand_trail_dot(_right_world_pos, Color(0.96, 0.72, 0.32))
+	var use_strike := active_mechanic != null and active_mechanic.uses_hand_strike()
+	var l_pos := (_left_world_pos + _left_fwd_world * ZenoGeometry.HAND_STRIKE_REACH_M) if use_strike else _left_world_pos
+	var r_pos := (_right_world_pos + _right_fwd_world * ZenoGeometry.HAND_STRIKE_REACH_M) if use_strike else _right_world_pos
+	var l_spd := maxf(_get_smoothed_speed(_left_speeds), _get_smoothed_speed(_left_tip_speeds) if use_strike else 0.0)
+	var r_spd := maxf(_get_smoothed_speed(_right_speeds), _get_smoothed_speed(_right_tip_speeds) if use_strike else 0.0)
+	if _left_tracked and l_spd >= 0.35:
+		_spawn_hand_trail_dot(l_pos, Color(0.32, 0.88, 0.78))
+	if _right_tracked and r_spd >= 0.35:
+		_spawn_hand_trail_dot(r_pos, Color(0.96, 0.72, 0.32))
 
 func _spawn_hand_trail_dot(world_pos: Vector3, col: Color) -> void:
 	var mi := MeshInstance3D.new()
@@ -505,13 +776,34 @@ func _spawn_hit_burst_vfx(world_pos: Vector3, points: int, streak: int, is_solid
 	tw.tween_property(popup, "modulate:a", 0.0, 0.42)
 	tw.chain().tween_callback(popup.queue_free)
 
-func _on_flow_state_changed(_prev: int, next_state: int) -> void:
+func _on_flow_state_changed(prev: int, next_state: int) -> void:
+	if next_state == ZenoEnums.AppState.SESSION_START and Platform.is_xr_active:
+		var pref := int(GameFlow.settings.get("input_mode", ZenoEnums.InputMode.CONTROLLER))
+		var live_mode := Platform.resolve_menu_input_mode(left_controller, right_controller, pref)
+		if live_mode != pref:
+			GameFlow.set_input_mode(live_mode)
+	if next_state == ZenoEnums.AppState.ROUND_PLAY:
+		_reset_head_yaw_speeds()
+	var next_active := next_state == ZenoEnums.AppState.ROUND_INTRO or next_state == ZenoEnums.AppState.ROUND_PLAY or next_state == ZenoEnums.AppState.ROUND_OUTRO
+	var prev_active := prev == ZenoEnums.AppState.ROUND_INTRO or prev == ZenoEnums.AppState.ROUND_PLAY or prev == ZenoEnums.AppState.ROUND_OUTRO
+	if next_active and not prev_active:
+		# Entering / resuming a round: the T must be released first, so a held T never re-pauses.
+		pause_gesture.reset(true)
+	if (prev == ZenoEnums.AppState.PAUSED) and (next_state == ZenoEnums.AppState.ROUND_PLAY or next_state == ZenoEnums.AppState.ROUND_INTRO):
+		if active_mechanic != null:
+			var latest_off := GameFlow.get_target_distance_offset_m()
+			if absf(latest_off - _active_mech_dist_offset_m) > 0.001:
+				_active_mech_dist_offset_m = latest_off
+				active_mechanic.apply_target_distance_offset(_active_mech_dist_offset_m)
 	if arena_root != null:
 		arena_root.visible = (
 			next_state == ZenoEnums.AppState.ROUND_INTRO
 			or next_state == ZenoEnums.AppState.ROUND_PLAY
 			or next_state == ZenoEnums.AppState.ROUND_OUTRO
 		)
+	if next_state == ZenoEnums.AppState.ROUND_OUTRO and prev == ZenoEnums.AppState.ROUND_PLAY and active_mechanic != null:
+		# Rest starts on a clean screen: only the UI stays up between rounds.
+		active_mechanic.clear_arena()
 	if next_state == ZenoEnums.AppState.CALIBRATION:
 		calibration_ctrl.working_profile = GameFlow.profile
 		calibration_ctrl.start_calibration()
@@ -529,7 +821,10 @@ func _on_flow_state_changed(_prev: int, next_state: int) -> void:
 func _on_round_started(_round_idx: int, exercise_id: int) -> void:
 	auto_pause_monitor.reset()
 	lean_monitor.reset()
+	_reset_head_yaw_speeds()
 	_input_lost_timer_s = 0.0
+	_round_end_ready_s = 0.0
+	_active_mech_dist_offset_m = GameFlow.get_target_distance_offset_m()
 	active_mechanic = _instantiate_exercise(exercise_id)
 	active_mechanic.setup(
 		exercise_id,
@@ -539,7 +834,7 @@ func _on_round_started(_round_idx: int, exercise_id: int) -> void:
 		int(GameFlow.settings.get("hand_mode", ZenoEnums.HandMode.BOTH_HANDS)),
 		arena_root
 	)
-	GameFlow.require_explicit_round_completion = active_mechanic.has_two_set_completion()
+	GameFlow.require_explicit_round_completion = active_mechanic.is_rep_based()
 	Platform.play_sfx("chime", 0)
 
 func _instantiate_exercise(exercise_id: int) -> MechanicBase:
@@ -557,29 +852,106 @@ func _instantiate_exercise(exercise_id: int) -> MechanicBase:
 		ZenoEnums.ExerciseId.LATERAL_RAISE: return LateralRaiseMechanic.new()
 		_: return BoardSmashMechanic.new()
 
-func _on_xr_button_pressed(action_name: String, hand: int) -> void:
+func _handle_ui_primary_action(hand: int) -> void:
+	if not Platform.is_xr_active:
+		return
+	if float(_ui_click_cooldown_s.get(hand, 0.0)) > 0.0:
+		return
+	_ui_click_cooldown_s[hand] = UI_CLICK_COOLDOWN_S
+	_active_ui_hand = hand
+
 	var mode := _get_effective_input_mode()
+	var ctrl := left_controller if hand == ZenoEnums.Hand.LEFT else right_controller
+	if is_ui_raycast_enabled():
+		var ray := _get_smoothed_ui_ray(hand, ctrl, mode, 0.0)
+		if bool(ray.get("valid", false)) and world_ui.process_pointer_ray(ray["origin"], ray["dir"], true, true, false):
+			world_ui.process_pointer_ray(ray["origin"], ray["dir"], false, false, true)
+			return
+	if GameFlow.current_state == ZenoEnums.AppState.CALIBRATION:
+		_confirm_calibration_step()
+	elif GameFlow.current_state == ZenoEnums.AppState.PAUSED \
+		and GameFlow.current_pause_reason != ZenoEnums.PauseReason.INPUT_LOST \
+		and mode != ZenoEnums.InputMode.HAND_TRACKING:
+		# Controllers: trigger anywhere resumes. Hand tracking must pinch the Resume button itself,
+		# so a stray pinch (or the lap auto-pause) never restarts the round by accident.
+		GameFlow.request_resume_with_countdown()
+
+## Hand-tracking "time-out" T gesture -> manual pause (ZenoPauseGesture). Controllers use the menu button.
+func _update_pause_gesture(dt: float) -> void:
+	var eligible := Platform.is_xr_active \
+		and _is_in_active_round() \
+		and _left_pose_source == "hand_tracking" and _right_pose_source == "hand_tracking"
+	if not eligible:
+		pause_gesture.hold_s = 0.0
+		if _pause_gesture_lbl != null:
+			_pause_gesture_lbl.visible = false
+		return
+	var bf := GameFlow.body_frame
+	var l_dir := bf.from_godot_world(_left_world_pos + _left_fwd_world) - _curr_left_local_spec
+	var r_dir := bf.from_godot_world(_right_world_pos + _right_fwd_world) - _curr_right_local_spec
+	var fired := pause_gesture.step(dt, _left_tracked and _right_tracked, _curr_left_local_spec, l_dir, _curr_right_local_spec, r_dir)
+	if fired:
+		Platform.play_sfx("menu_click", 0)
+		GameFlow.pause_session(ZenoEnums.PauseReason.MANUAL)
+	_update_pause_gesture_label()
+
+func _update_pause_gesture_label() -> void:
+	var p := pause_gesture.get_progress()
+	if p <= 0.02:
+		if _pause_gesture_lbl != null:
+			_pause_gesture_lbl.visible = false
+		return
+	if _pause_gesture_lbl == null:
+		_pause_gesture_lbl = Label3D.new()
+		_pause_gesture_lbl.name = "PauseGestureLabel"
+		_pause_gesture_lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		_pause_gesture_lbl.no_depth_test = true
+		_pause_gesture_lbl.fixed_size = false
+		_pause_gesture_lbl.pixel_size = 0.0007
+		_pause_gesture_lbl.font_size = 44
+		_pause_gesture_lbl.outline_size = 10
+		_pause_gesture_lbl.modulate = Color(0.96, 0.86, 0.52)
+		_pause_gesture_lbl.outline_modulate = Color(0.06, 0.08, 0.07, 0.9)
+		add_child(_pause_gesture_lbl)
+	_pause_gesture_lbl.visible = true
+	_pause_gesture_lbl.text = ZenoI18n.pick("Pausing… %d%%", "Menjeda… %d%%") % int(round(p * 100.0))
+	_pause_gesture_lbl.global_position = _left_world_pos.lerp(_right_world_pos, 0.5) + Vector3(0.0, 0.12, 0.0)
+
+func _on_app_focus_lost() -> void:
+	if _is_in_active_round():
+		GameFlow.pause_session(
+			ZenoEnums.PauseReason.SYSTEM_MENU,
+			ZenoI18n.get_pause_message(ZenoEnums.PauseReason.SYSTEM_MENU, GameFlow.active_input_mode)
+		)
+
+func _notification(what: int) -> void:
+	# Android: the app is backgrounded (home button, system menu) -> pause the round.
+	if what == NOTIFICATION_APPLICATION_PAUSED and Platform.is_xr_active:
+		_on_app_focus_lost()
+
+func _on_xr_button_pressed(action_name: String, hand: int) -> void:
 	if action_name == "menu_button":
 		if GameFlow.current_state == ZenoEnums.AppState.PAUSED:
 			GameFlow.request_resume_with_countdown()
-		elif GameFlow.current_state == ZenoEnums.AppState.ROUND_INTRO or GameFlow.current_state == ZenoEnums.AppState.ROUND_PLAY or GameFlow.current_state == ZenoEnums.AppState.ROUND_OUTRO:
-			GameFlow.pause_session(ZenoEnums.PauseReason.MANUAL, "Session paused")
+		elif _is_in_active_round():
+			GameFlow.pause_session(ZenoEnums.PauseReason.MANUAL)
 		elif GameFlow.current_state != ZenoEnums.AppState.WELCOME and GameFlow.current_state != ZenoEnums.AppState.MAIN_MENU:
 			GameFlow.return_to_main_menu()
+	elif (action_name == "ax_button" or action_name == "by_button") and _is_in_active_round():
+		# Mid-round the face buttons have no other job: any of A / B / X / Y pauses instantly
+		# (the menu button is awkward to reach, and on PICO it is often the system button).
+		Platform.play_sfx("menu_click", 0)
+		GameFlow.pause_session(ZenoEnums.PauseReason.MANUAL)
 	elif action_name == "trigger_click" or action_name == "ax_button":
-		if is_ui_raycast_enabled() and Platform.is_xr_active:
-			var ray := Platform.get_ui_pointer_ray(hand, left_controller if hand == ZenoEnums.Hand.LEFT else right_controller, mode)
-			if bool(ray["valid"]) and world_ui.process_pointer_ray(ray["origin"], ray["dir"], true, true, false):
-				world_ui.process_pointer_ray(ray["origin"], ray["dir"], false, false, true)
-				return
-		if GameFlow.current_state == ZenoEnums.AppState.CALIBRATION:
-			_confirm_calibration_step()
-		elif GameFlow.current_state == ZenoEnums.AppState.PAUSED:
-			GameFlow.request_resume_with_countdown()
+		_handle_ui_primary_action(hand)
 	elif action_name == "by_button":
 		if GameFlow.current_state == ZenoEnums.AppState.CALIBRATION:
 			_skip_calibration_step()
-		elif GameFlow.current_state != ZenoEnums.AppState.ROUND_PLAY and GameFlow.current_state != ZenoEnums.AppState.WELCOME:
+		elif GameFlow.current_state == ZenoEnums.AppState.PAUSED:
+			# Never throw a paused workout away on a stray B/Y: it resumes, like A/X / trigger.
+			if GameFlow.current_pause_reason != ZenoEnums.PauseReason.INPUT_LOST:
+				GameFlow.request_resume_with_countdown()
+		elif GameFlow.current_state != ZenoEnums.AppState.WELCOME:
 			GameFlow.return_to_main_menu()
 
 func _on_tracking_origin_recentered() -> void:
@@ -589,7 +961,7 @@ func _on_tracking_origin_recentered() -> void:
 		or GameFlow.current_state == ZenoEnums.AppState.ROUND_OUTRO:
 		GameFlow.pause_session(
 			ZenoEnums.PauseReason.RECENTER_REQUIRED,
-			"View recentered. Confirm your seated posture to continue."
+			ZenoI18n.get_pause_message(ZenoEnums.PauseReason.RECENTER_REQUIRED, GameFlow.active_input_mode)
 		)
 
 func _confirm_calibration_step() -> void:
@@ -697,12 +1069,11 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_TAB:
 				_trigger_auto_action()
 			KEY_N:
-				if GameFlow.current_state == ZenoEnums.AppState.ROUND_INTRO or GameFlow.current_state == ZenoEnums.AppState.ROUND_PLAY:
-					GameFlow.round_timer_s = 0.01
+				GameFlow.skip_current_phase()
 			KEY_R:
 				Platform.simulate_recenter()
 			KEY_ESCAPE:
 				if GameFlow.current_state == ZenoEnums.AppState.ROUND_INTRO or GameFlow.current_state == ZenoEnums.AppState.ROUND_PLAY or GameFlow.current_state == ZenoEnums.AppState.ROUND_OUTRO:
-					GameFlow.pause_session(ZenoEnums.PauseReason.MANUAL, "Session paused")
+					GameFlow.pause_session(ZenoEnums.PauseReason.MANUAL)
 				elif GameFlow.current_state != ZenoEnums.AppState.WELCOME and GameFlow.current_state != ZenoEnums.AppState.MAIN_MENU:
 					GameFlow.return_to_main_menu()

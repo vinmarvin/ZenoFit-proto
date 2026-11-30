@@ -7,6 +7,13 @@ extends MechanicBase
 
 const GUARD_RING_COL := Color(0.32, 0.85, 0.72)
 const BOARD_ACCENT_COL := Color(0.95, 0.68, 0.28)
+const TWIST_K_BONUS: float = 0.20
+const TWIST_MIN_DEG_GENTLE: float = 32.0
+const TWIST_MIN_DEG_STANDARD: float = 42.0
+const TWIST_MIN_DEG_ACTIVE: float = 48.0
+const TWIST_MAX_DEG: float = 60.0
+const BOARD_DISTANCE_M: float = 1.35
+const AIM_TOL_DEG: float = 10.0
 
 var _target_board: KarateBoardProp = null
 var _guard_ring: Node3D = null
@@ -38,6 +45,9 @@ func update_mechanic(
 	_left_roll_deg: float,
 	_right_roll_deg: float
 ) -> void:
+	if is_exercise_completed():
+		status_hint = ZenoI18n.pick("Twists done! Face forward and breathe", "Putaran selesai! Hadap depan dan bernapas")
+		return
 	if _target_board == null:
 		_spawn_side_board()
 		return
@@ -45,7 +55,7 @@ func update_mechanic(
 	_elapsed_s += dt
 	var eval := MechanicsMath.torso_twist_evaluate(
 		curr_left_local_spec, curr_right_local_spec, head_fwd_local_spec,
-		_target_yaw_deg, 0.32, 9.0, 22.0, hand_mode
+		_target_yaw_deg, 0.32, AIM_TOL_DEG, 22.0, hand_mode
 	)
 
 	var aim_yaw_deg := float(eval["aim_yaw_deg"])
@@ -58,35 +68,43 @@ func update_mechanic(
 
 	if not bool(eval["hands_in_guard"]):
 		_lock_timer_s = maxf(0.0, _lock_timer_s - dt * 0.5)
-		status_hint = "Bring hands close to your chest"
+		status_hint = ZenoI18n.pick("Bring hands close to your chest", "Dekatkan kedua tangan ke depan dada")
 		return
 
 	if not bool(eval["head_synced"]):
 		_lock_timer_s = maxf(0.0, _lock_timer_s - dt * 0.5)
-		status_hint = "Turn your chest and head together"
+		status_hint = ZenoI18n.pick("Turn your chest and head together", "Putar dada dan kepala bersamaan")
 		return
 
 	if bool(eval["aim_locked"]):
 		_lock_timer_s += dt
-		status_hint = "Hold twist... %.0f%%" % clampf(_lock_timer_s / 0.35 * 100.0, 0.0, 100.0)
+		status_hint = ZenoI18n.pick("Hold twist... %.0f%%", "Tahan putaran... %.0f%%") % clampf(_lock_timer_s / 0.35 * 100.0, 0.0, 100.0)
 		if _lock_timer_s >= 0.35:
 			_shatter_side_board()
 	else:
 		_lock_timer_s = maxf(0.0, _lock_timer_s - dt * 0.5)
-		status_hint = "Rotate %s toward the board" % ("left" if _target_yaw_deg < 0.0 else "right")
+		var side_lbl := ZenoI18n.pick("left", "ke kiri") if _target_yaw_deg < 0.0 else ZenoI18n.pick("right", "ke kanan")
+		status_hint = ZenoI18n.pick("Rotate %s toward the board", "Putar tubuh %s menghadap papan") % side_lbl
 
 func _spawn_side_board() -> void:
 	var go_left := (_spawn_idx % 2 == 0)
 	_spawn_idx += 1
 	var max_deg := profile.twist_deg_l if go_left else profile.twist_deg_r
 	var side_sign := -1.0 if go_left else 1.0
-	var info := MechanicsMath.torso_twist_target(max_deg, preset.reach_factor_k, side_sign, 1.20, 55.0)
-	_target_yaw_deg = float(info["psi_t_deg"])
+	# Deeper seated rotation than the plain k * range: boost k, floor per tier, hard cap 60 deg.
+	var min_deg := TWIST_MIN_DEG_GENTLE if preset.tier == ZenoEnums.DifficultyTier.GENTLE else (
+		TWIST_MIN_DEG_ACTIVE if preset.tier == ZenoEnums.DifficultyTier.ACTIVE else TWIST_MIN_DEG_STANDARD
+	)
+	var mag := clampf(minf(preset.reach_factor_k + TWIST_K_BONUS, 1.0) * max_deg, min_deg, TWIST_MAX_DEG)
+	_target_yaw_deg = side_sign * mag
+	var rad := deg_to_rad(_target_yaw_deg)
+	var info := {"position": Vector3(BOARD_DISTANCE_M * sin(rad), 0.0, BOARD_DISTANCE_M * cos(rad))}
 	_lock_timer_s = 0.0
 	_elapsed_s = 0.0
 
 	var board := KarateBoardProp.new()
-	board.setup_board(BOARD_ACCENT_COL)
+	# Natural wood: amber/mint are reserved for "this hand" cues, and the twist uses both hands.
+	board.setup_board(BOARD_ACCENT_COL, "none", false)
 	if arena_root != null:
 		arena_root.add_child(board)
 	_set_node_world_pos(board, info["position"])
@@ -96,7 +114,8 @@ func _spawn_side_board() -> void:
 func _shatter_side_board() -> void:
 	var res := _record_hit_and_notify(ZenoEnums.Hand.RIGHT, minf(_elapsed_s, 1.8), 3.0, false)
 	_play_haptic("play_haptic_solid_strike", ZenoEnums.Hand.LEFT if _target_yaw_deg < 0.0 else ZenoEnums.Hand.RIGHT)
-	status_hint = "Great torso rotation! +%d" % int(res["combo_points"])
+	status_hint = ZenoI18n.pick("Great torso rotation! +%d", "Putaran tubuh bagus! +%d") % int(res["combo_points"])
+	_count_rep()
 	if _target_board != null:
 		_target_board.trigger_break()
 		if not _target_board.is_inside_tree():

@@ -211,7 +211,7 @@ func trigger_poke_reaction(hand: int) -> void:
 		get_tree().root.get_node("Platform").play_haptic_light_touch(hand)
 	if is_inside_tree() and get_tree().root.has_node("EventBus"):
 		get_tree().root.get_node("EventBus").mascot_poked.emit(hand)
-	_show_brief_bubble("High five!", 1.8)
+	_show_brief_bubble(ZenoI18n.pick("High five!", "Tos!"), 1.8)
 
 func set_demo_exercise(exercise_id: int) -> void:
 	is_idle_menu = false
@@ -225,10 +225,10 @@ func _on_state_changed(_prev: int, next_state: int) -> void:
 		and next_state != ZenoEnums.AppState.ROUND_OUTRO
 	)
 	if next_state == ZenoEnums.AppState.WELCOME:
-		_show_brief_bubble("Welcome! Ready to move?", 2.6)
+		_show_brief_bubble(ZenoI18n.pick("Welcome! Ready to move?", "Halo! Siap bergerak?"), 2.6)
 	elif next_state == ZenoEnums.AppState.RESULTS:
 		cheer_reaction_timer_s = 1.4
-		_show_brief_bubble("Nice work!", 2.5)
+		_show_brief_bubble(ZenoI18n.pick("Nice work!", "Kerja bagus!"), 2.5)
 	elif next_state == ZenoEnums.AppState.ROUND_PLAY:
 		if _speech_label != null:
 			_speech_label.visible = false
@@ -239,7 +239,7 @@ func _on_mascot_demo_requested(exercise_id: int) -> void:
 func _on_target_hit(_hand: int, _points: int, streak: int, _is_solid: bool) -> void:
 	if streak > 0 and streak % 5 == 0:
 		cheer_reaction_timer_s = 0.9
-		_show_brief_bubble("Streak x%d!" % streak, 1.5)
+		_show_brief_bubble(ZenoI18n.pick("Streak x%d!", "Kombo x%d!") % streak, 1.5)
 
 func _animate_hq_expressions_and_rings(t: float, is_excited: bool) -> void:
 	var happy_scale := Vector3.ONE if is_excited else Vector3.ONE * 0.001
@@ -301,13 +301,16 @@ func _animate_joints() -> void:
 			_left_shoulder_pivot.rotation.z = deg_to_rad(lerpf(12.0, -78.0, open_u))
 			_right_shoulder_pivot.rotation.z = deg_to_rad(lerpf(-12.0, 78.0, open_u))
 		ZenoEnums.ExerciseId.SKY_REACH:
-			_left_shoulder_pivot.rotation.x = deg_to_rad(-122.0 * (0.5 + 0.5 * sin(t * 2.5)))
-			_right_shoulder_pivot.rotation.x = deg_to_rad(-122.0 * (0.5 + 0.5 * cos(t * 2.5)))
+			var sky_l := clampf(0.5 + 0.65 * sin(t * 2.1), 0.0, 1.0)
+			var sky_r := clampf(0.5 + 0.65 * -sin(t * 2.1), 0.0, 1.0)
+			_left_shoulder_pivot.rotation.x = deg_to_rad(lerpf(-28.0, -128.0, sky_l))
+			_right_shoulder_pivot.rotation.x = deg_to_rad(lerpf(-28.0, -128.0, sky_r))
 		ZenoEnums.ExerciseId.ORBIT_FLOW:
-			_left_shoulder_pivot.rotation.x = deg_to_rad(-75.0 + sin(t * 4.2) * 24.0)
-			_left_shoulder_pivot.rotation.z = deg_to_rad(-18.0 + cos(t * 4.2) * 24.0)
-			_right_shoulder_pivot.rotation.x = deg_to_rad(-75.0 + sin(t * 4.2) * 24.0)
-			_right_shoulder_pivot.rotation.z = deg_to_rad(18.0 - cos(t * 4.2) * 24.0)
+			var orb_p := t * 3.8
+			_left_shoulder_pivot.rotation.x = deg_to_rad(-64.0 - sin(orb_p) * 26.0)
+			_left_shoulder_pivot.rotation.z = deg_to_rad(-28.0 + cos(orb_p) * 26.0)
+			_right_shoulder_pivot.rotation.x = deg_to_rad(-64.0 - sin(orb_p) * 26.0)
+			_right_shoulder_pivot.rotation.z = deg_to_rad(28.0 - cos(orb_p) * 26.0)
 		ZenoEnums.ExerciseId.WRIST_TWIST:
 			_left_shoulder_pivot.rotation.x = deg_to_rad(-65.0)
 			_right_shoulder_pivot.rotation.x = deg_to_rad(-65.0)
@@ -328,10 +331,11 @@ func _animate_joints() -> void:
 			_left_shoulder_pivot.rotation.x = deg_to_rad(lerpf(-15.0, -82.0, curl_u))
 			_right_shoulder_pivot.rotation.x = deg_to_rad(lerpf(-15.0, -82.0, curl_u))
 		ZenoEnums.ExerciseId.ARM_CIRCLES:
-			_left_shoulder_pivot.rotation.z = deg_to_rad(-82.0 + sin(t * 3.6) * 20.0)
-			_left_shoulder_pivot.rotation.y = deg_to_rad(cos(t * 3.6) * 22.0)
-			_right_shoulder_pivot.rotation.z = deg_to_rad(82.0 - sin(t * 3.6) * 20.0)
-			_right_shoulder_pivot.rotation.y = deg_to_rad(-cos(t * 3.6) * 22.0)
+			# Proper form: arms held straight out at shoulder height, SMALL circles.
+			_left_shoulder_pivot.rotation.z = deg_to_rad(-86.0 + sin(t * 4.2) * 10.0)
+			_left_shoulder_pivot.rotation.y = deg_to_rad(cos(t * 4.2) * 11.0)
+			_right_shoulder_pivot.rotation.z = deg_to_rad(86.0 - sin(t * 4.2) * 10.0)
+			_right_shoulder_pivot.rotation.y = deg_to_rad(-cos(t * 4.2) * 11.0)
 		ZenoEnums.ExerciseId.LATERAL_RAISE:
 			var lat_u := 0.5 + 0.5 * sin(t * 2.2)
 			_left_shoulder_pivot.rotation.z = deg_to_rad(lerpf(-12.0, -85.0, lat_u))

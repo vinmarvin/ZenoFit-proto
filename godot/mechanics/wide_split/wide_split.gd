@@ -2,35 +2,86 @@ class_name WideSplitMechanic
 extends MechanicBase
 
 ## Wide Split (Chest Opener & Upper Back — Twin KarateBoard.glb in scapular plane).
-## Bring hands together at chest center, then open wide to shatter both side boards.
+## Cup both hands around the chi orb (orb_of_chi.glb) in front of the chest to gather chi,
+## then open both arms wide to shatter the two plain wooden side boards.
+## Hand poses: cupped while gathering, clenched fists once the orb is full (release toward the
+## boards), back to the player's own hand pose after the boards break.
 
-const MINT_COLOR := Color(0.32, 0.85, 0.72)
-const AMBER_COLOR := Color(0.95, 0.68, 0.28)
-const GOLD_COLOR := Color(0.95, 0.84, 0.42)
+const CHI_COLOR := Color(0.45, 0.72, 1.0)
+const CENTER_PRIME_GAP_M: float = 0.30
+const PRIME_HOLD_REQUIRED_S: float = 0.45
+const SPLIT_HEIGHT_TOL_M: float = 0.28
+const RESPAWN_DELAY_S: float = 0.70
+## Chi orb sits where hands naturally meet in front of the chest (closer than the boards).
+const ORB_RADIUS_M: float = 0.085
+const ORB_Y_M: float = 0.02
+const ORB_BASE_Z_M: float = 0.30
+const ORB_GATHER_RADIUS_M: float = 0.17
 
 var _left_board: KarateBoardProp = null
 var _right_board: KarateBoardProp = null
-var _prime_ring: Node3D = null
+var _chi_orb: ChiOrbProp = null
+var _orb_pos_spec: Vector3 = Vector3(0.0, ORB_Y_M, ORB_BASE_Z_M)
 var _targets: Dictionary = {}
 var _primed: bool = false
+var _in_center: bool = false
+var _prime_hold_s: float = 0.0
 var _respawn_timer_s: float = 0.0
 var _cycle_elapsed_s: float = 0.0
 
-func _on_start() -> void:
-	_primed = false
-	_respawn_timer_s = 0.0
-	_cycle_elapsed_s = 0.0
+func _recompute_targets() -> void:
 	_targets = MechanicsMath.wide_split_compute_targets(
 		profile.shoulder_width_m,
 		minf(profile.left_arm_length_m, profile.right_arm_length_m),
 		preset.reach_factor_k,
 		20.0
 	)
-	_prime_ring = create_glow_ring(0.14, 0.015, GOLD_COLOR, 0.72)
 	var lp: Vector3 = _targets["left_pos"]
-	_set_node_world_pos(_prime_ring, Vector3(0.0, lp.y, lp.z))
+	var rp: Vector3 = _targets["right_pos"]
+	var z_adj := clampf(lp.z + 0.05 + get_target_distance_offset_m(), 0.30, 0.72)
+	_targets["left_pos"] = Vector3(lp.x, lp.y, z_adj)
+	_targets["right_pos"] = Vector3(rp.x, rp.y, z_adj)
+	_orb_pos_spec = Vector3(0.0, ORB_Y_M, clampf(ORB_BASE_Z_M + get_target_distance_offset_m(), 0.24, 0.50))
+
+func get_orb_position_spec() -> Vector3:
+	return _orb_pos_spec
+
+func get_hand_pose_override() -> int:
+	if _respawn_timer_s > 0.0:
+		return HAND_POSE_NONE
+	if _primed:
+		return HAND_POSE_FIST
+	if _in_center:
+		return HAND_POSE_CUP
+	return HAND_POSE_NONE
+
+func _on_start() -> void:
+	_primed = false
+	_in_center = false
+	_prime_hold_s = 0.0
+	_respawn_timer_s = 0.0
+	_cycle_elapsed_s = 0.0
+	_recompute_targets()
+
+	_chi_orb = ChiOrbProp.new()
+	if arena_root != null:
+		arena_root.add_child(_chi_orb)
+	_chi_orb.setup(ORB_RADIUS_M)
+	_set_node_world_pos(_chi_orb, _orb_pos_spec)
+	_chi_orb.rotation.y = body_frame.get_godot_yaw_rad()
+
 	_spawn_pair()
-	status_hint = "Bring hands near the center ring"
+	status_hint = ZenoI18n.pick("Cup both hands around the chi orb to gather energy", "Tangkupkan kedua tangan di orb chi untuk mengumpulkan energi")
+
+func apply_target_distance_offset(new_offset_m: float) -> void:
+	super.apply_target_distance_offset(new_offset_m)
+	_recompute_targets()
+	if _chi_orb != null:
+		_set_node_world_pos(_chi_orb, _orb_pos_spec)
+	if _left_board != null:
+		_set_node_world_pos(_left_board, _targets["left_pos"])
+	if _right_board != null:
+		_set_node_world_pos(_right_board, _targets["right_pos"])
 
 func update_mechanic(
 	dt: float,
@@ -46,6 +97,9 @@ func update_mechanic(
 	_left_roll_deg: float,
 	_right_roll_deg: float
 ) -> void:
+	if is_exercise_completed():
+		status_hint = ZenoI18n.pick("Chest opened! Let your arms rest", "Dada terbuka! Istirahatkan lengan")
+		return
 	if _respawn_timer_s > 0.0:
 		_respawn_timer_s -= dt
 		if _respawn_timer_s <= 0.0:
@@ -54,28 +108,48 @@ func update_mechanic(
 
 	_cycle_elapsed_s += dt
 	var target_span := float(_targets.get("target_span", 0.72)) * 0.86
-	var eval := MechanicsMath.wide_split_evaluate(
-		curr_left_local_spec, curr_right_local_spec, _primed, 0.36, target_span, hand_mode
+	var lp: Vector3 = _targets["left_pos"]
+	var eval := MechanicsMath.wide_split_step_charge(
+		curr_left_local_spec, curr_right_local_spec, _prime_hold_s, _primed, dt,
+		CENTER_PRIME_GAP_M, PRIME_HOLD_REQUIRED_S, target_span, lp.y, SPLIT_HEIGHT_TOL_M, hand_mode,
+		_orb_pos_spec, ORB_GATHER_RADIUS_M
 	)
 	var was_primed := _primed
+	_prime_hold_s = float(eval["hold_s"])
 	_primed = bool(eval["primed"])
+	_in_center = bool(eval["in_center"])
+	var charge_ratio := float(eval["charge_ratio"])
+	if _chi_orb != null:
+		_chi_orb.set_charge(charge_ratio, _primed)
+
 	if _primed and not was_primed:
+		spawn_prime_vfx(_orb_pos_spec, CHI_COLOR)
 		_play_haptic("play_haptic_light_touch", ZenoEnums.Hand.LEFT)
 		_play_haptic("play_haptic_light_touch", ZenoEnums.Hand.RIGHT)
-		status_hint = "Now open both arms wide to split!"
+		status_hint = ZenoI18n.pick("Chi full! Make fists and open both arms wide to break the boards!", "Chi penuh! Kepalkan tangan lalu rentangkan lengan lebar ke papan!")
+	elif not _primed:
+		if _in_center:
+			status_hint = ZenoI18n.pick("Gathering chi... %.0f%%", "Mengumpulkan chi... %.0f%%") % clampf(charge_ratio * 100.0, 0.0, 100.0)
+		else:
+			status_hint = ZenoI18n.pick("Bring both hands to the chi orb in front of your chest", "Bawa kedua tangan ke orb chi di depan dada")
 
 	if bool(eval["split_complete"]):
 		_trigger_split_hit()
 
 func _spawn_pair() -> void:
 	_primed = false
+	_in_center = false
+	_prime_hold_s = 0.0
 	_cycle_elapsed_s = 0.0
+	if _chi_orb != null:
+		_chi_orb.visible = true
+		_chi_orb.set_charge(0.0, false)
 	var lp: Vector3 = _targets["left_pos"]
 	var rp: Vector3 = _targets["right_pos"]
 
 	if hand_mode != ZenoEnums.HandMode.RIGHT_ONLY:
 		_left_board = KarateBoardProp.new()
-		_left_board.setup_board(MINT_COLOR)
+		_left_board.setup_board(Color.WHITE, "none", false)
 		if arena_root != null:
 			arena_root.add_child(_left_board)
 		_set_node_world_pos(_left_board, lp)
@@ -83,32 +157,46 @@ func _spawn_pair() -> void:
 
 	if hand_mode != ZenoEnums.HandMode.LEFT_ONLY:
 		_right_board = KarateBoardProp.new()
-		_right_board.setup_board(AMBER_COLOR)
+		_right_board.setup_board(Color.WHITE, "none", false)
 		if arena_root != null:
 			arena_root.add_child(_right_board)
 		_set_node_world_pos(_right_board, rp)
 		_right_board.rotation.y = body_frame.get_godot_yaw_rad() - deg_to_rad(72.0)
 
-	status_hint = "Bring hands together near center"
+	status_hint = ZenoI18n.pick("Cup both hands around the chi orb to gather energy", "Tangkupkan kedua tangan di orb chi untuk mengumpulkan energi")
 
 func _trigger_split_hit() -> void:
-	var res := _record_hit_and_notify(ZenoEnums.Hand.RIGHT, minf(_cycle_elapsed_s, 1.5), 2.5, true)
+	var res := _record_hit_and_notify(ZenoEnums.Hand.RIGHT, minf(_cycle_elapsed_s, 1.8), 2.5, true)
 	_play_haptic("play_haptic_solid_strike", ZenoEnums.Hand.LEFT)
 	_play_haptic("play_haptic_solid_strike", ZenoEnums.Hand.RIGHT)
 	status_hint = "Wide Split! +%d" % int(res["combo_points"])
+	_count_rep()
 	if _left_board != null:
+		spawn_hit_vfx(_targets["left_pos"], CHI_COLOR)
 		_left_board.trigger_break()
 		if not _left_board.is_inside_tree():
 			_retire_node(_left_board)
 		_left_board = null
 	if _right_board != null:
+		spawn_hit_vfx(_targets["right_pos"], CHI_COLOR)
 		_right_board.trigger_break()
 		if not _right_board.is_inside_tree():
 			_retire_node(_right_board)
 		_right_board = null
-	_respawn_timer_s = 0.65
+	_primed = false
+	_in_center = false
+	_prime_hold_s = 0.0
+	if _chi_orb != null:
+		_chi_orb.set_charge(0.0, false)
+	_respawn_timer_s = RESPAWN_DELAY_S
 
 func simulate_auto_action() -> void:
 	if _left_board == null and _right_board == null:
 		_spawn_pair()
 	_trigger_split_hit()
+
+func clear_arena() -> void:
+	_left_board = null
+	_right_board = null
+	_chi_orb = null
+	super.clear_arena()

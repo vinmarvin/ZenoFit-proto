@@ -28,6 +28,9 @@ var _circle_plane: String = "xy"
 var _waypoints_spec: Array[Vector3] = []
 var _circle_center_spec: Vector3 = Vector3.ZERO
 var _circle_radius_m: float = 0.16
+## In-plane horizontal axis of a "yz"-family circle (SpecSpace). (0,0,1) = the classic side YZ
+## plane; a yawed axis tilts the plane so it stays perpendicular to an arm held out at an angle.
+var _circle_u: Vector3 = Vector3(0.0, 0.0, 1.0)
 var _flow_phase: float = 0.0
 var _tempo_clock_s: float = 0.0
 var _pulse_time: float = 0.0
@@ -79,13 +82,16 @@ func setup_circle(
 	center_spec: Vector3,
 	radius_m: float,
 	tolerance_m: float,
-	plane: String = "xy"
+	plane: String = "xy",
+	plane_u_spec: Vector3 = Vector3(0.0, 0.0, 1.0)
 ) -> void:
 	retire()
 	_arena_root = arena_root
 	_body_frame = body_frame
 	_is_circle = true
 	_circle_plane = plane
+	var u_flat := Vector3(plane_u_spec.x, 0.0, plane_u_spec.z)
+	_circle_u = u_flat.normalized() if u_flat.length_squared() > 1e-6 else Vector3(0.0, 0.0, 1.0)
 	_circle_center_spec = center_spec
 	_circle_radius_m = maxf(0.08, radius_m)
 	_flow_phase = 0.0
@@ -105,7 +111,12 @@ func setup_circle(
 	var core_mi := _attach_mesh(core_torus, _path_mat)
 	core_mi.position = center_world
 	if _circle_plane == "yz":
-		core_mi.basis = Basis(Vector3.UP, yaw_rad) * Basis(Vector3.FORWARD, deg_to_rad(90.0))
+		# Torus axis is its local Y: point it along the plane normal (u x up, in world space).
+		var n_spec := _circle_u.cross(Vector3.UP).normalized()
+		var axis_w := (_body_frame.to_godot_world(_circle_center_spec + n_spec) - center_world).normalized()
+		var ref := Vector3.UP if absf(axis_w.dot(Vector3.UP)) < 0.95 else Vector3.FORWARD
+		var bx := ref.cross(axis_w).normalized()
+		core_mi.basis = Basis(bx, axis_w, bx.cross(axis_w).normalized())
 	else:
 		core_mi.basis = Basis(Vector3.UP, yaw_rad) * Basis(Vector3.RIGHT, deg_to_rad(90.0))
 
@@ -161,8 +172,8 @@ func _evaluate_polyline_hand(hand_pos_spec: Vector3, tolerance_m: float) -> Dict
 
 func _evaluate_circle_hand(hand_pos_spec: Vector3, tolerance_m: float) -> Dictionary:
 	var rel := hand_pos_spec - _circle_center_spec
-	var plane_vec := Vector2(rel.z, rel.y) if _circle_plane == "yz" else Vector2(rel.x, rel.y)
-	var plane_err := absf(rel.x) if _circle_plane == "yz" else absf(rel.z)
+	var plane_vec := Vector2(rel.dot(_circle_u), rel.y) if _circle_plane == "yz" else Vector2(rel.x, rel.y)
+	var plane_err := absf(rel.dot(_circle_u.cross(Vector3.UP).normalized())) if _circle_plane == "yz" else absf(rel.z)
 	var radial := plane_vec.length()
 	var radial_err := absf(radial - _circle_radius_m)
 	var dist := sqrt(radial_err * radial_err + plane_err * plane_err)
@@ -173,7 +184,7 @@ func _evaluate_circle_hand(hand_pos_spec: Vector3, tolerance_m: float) -> Dictio
 
 	var dir_2d := plane_vec.normalized() if radial > 1e-4 else Vector2(1.0, 0.0)
 	var closest := _circle_center_spec + (
-		Vector3(0.0, dir_2d.y * _circle_radius_m, dir_2d.x * _circle_radius_m)
+		(_circle_u * dir_2d.x + Vector3.UP * dir_2d.y) * _circle_radius_m
 		if _circle_plane == "yz"
 		else Vector3(dir_2d.x * _circle_radius_m, dir_2d.y * _circle_radius_m, 0.0)
 	)
@@ -188,10 +199,10 @@ func _evaluate_circle_hand(hand_pos_spec: Vector3, tolerance_m: float) -> Dictio
 
 func get_tempo_phase_label() -> String:
 	if _tempo_clock_s < TEMPO_UP_S:
-		return "Lift (1s)"
+		return ZenoI18n.pick("Lift (1s)", "Angkat (1 dtk)")
 	elif _tempo_clock_s < TEMPO_UP_S + TEMPO_HOLD_S:
-		return "Contract!"
-	return "Lower slowly (2s)"
+		return ZenoI18n.pick("Contract!", "Tahan!")
+	return ZenoI18n.pick("Lower slowly (2s)", "Turun pelan (2 dtk)")
 
 func update_visual_feedback(dt: float, in_zone: bool, reverse_flow: bool = false, is_active: bool = true, use_tempo_cycle: bool = false) -> void:
 	_pulse_time += dt
@@ -230,6 +241,8 @@ func update_visual_feedback(dt: float, in_zone: bool, reverse_flow: bool = false
 		_bead_mat.emission_energy_multiplier = 0.72 if is_contracting else 0.55
 
 func retire() -> void:
+	if _root != null and (not is_instance_valid(_root) or _root.is_queued_for_deletion()):
+		_root = null
 	if _root != null:
 		if _root.is_inside_tree():
 			_root.queue_free()
@@ -330,8 +343,8 @@ func _sample_pos_and_tangent(t: float) -> Dictionary:
 		var ang := tc * TAU
 		if _circle_plane == "yz":
 			return {
-				"pos": _circle_center_spec + Vector3(0.0, sin(ang) * _circle_radius_m, cos(ang) * _circle_radius_m),
-				"dir": Vector3(0.0, cos(ang), -sin(ang)).normalized()
+				"pos": _circle_center_spec + (_circle_u * cos(ang) + Vector3.UP * sin(ang)) * _circle_radius_m,
+				"dir": (Vector3.UP * cos(ang) - _circle_u * sin(ang)).normalized()
 			}
 		return {
 			"pos": _circle_center_spec + Vector3(cos(ang) * _circle_radius_m, sin(ang) * _circle_radius_m, 0.0),

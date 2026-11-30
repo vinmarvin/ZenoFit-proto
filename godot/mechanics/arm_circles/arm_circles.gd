@@ -1,9 +1,24 @@
 class_name ArmCirclesMechanic
 extends TwoSetTensionMechanic
 
-## Arm Circles (Shoulders — Two-Set Clockwise & Counterclockwise + Mechanical Tension Ring).
-## Set 1: Clockwise rotation along the circular tension ring & checkpoint targets.
-## Set 2: Counterclockwise rotation along the circular tension ring & checkpoint targets.
+## Arm Circles (Shoulders — Two-Set Forward & Backward + Mechanical Tension Ring).
+## Set 1: Forward circles (top -> front -> bottom -> back) along the tension ring & checkpoints.
+## Set 2: Backward circles (reverse) along the tension ring & checkpoints.
+## Anti-spam: a checkpoint only counts when the hand is ON the ring (radius within
+## RING_RADIUS_TOL_RATIO of r) and close to the checkpoint, and a rep additionally needs a real
+## correct-direction sweep (>= MIN_SWEEP_RATIO of a full turn, measured on the ring) and at least
+## MIN_CIRCLE_TIME_S — tiny circles near the centre or quick back-and-forth flicks never count.
+
+const RING_RADIUS_TOL_RATIO: float = 0.45
+const CHECKPOINT_RADIUS_M: float = 0.09
+const MIN_SWEEP_RATIO: float = 0.70
+const MIN_CIRCLE_TIME_S: float = 0.9
+## Proper-form arm circles: both arms held straight out at shoulder height, drawing SMALL
+## circles in the plane perpendicular to the arm. Arms point ARM_FORWARD_DEG forward of pure
+## sideways so the rings stay inside the headset's view.
+const ARM_FORWARD_DEG: float = 30.0
+const CIRCLE_RADIUS_MIN_M: float = 0.11
+const CIRCLE_RADIUS_MAX_M: float = 0.14
 
 const COL_LEFT_ORB := Color(0.32, 0.85, 0.72)
 const COL_RIGHT_ORB := Color(0.95, 0.68, 0.28)
@@ -11,7 +26,10 @@ const CHECKPOINTS_PER_CIRCLE: int = 4
 
 var _center_l_spec: Vector3 = Vector3(-0.22, 0.06, 0.36)
 var _center_r_spec: Vector3 = Vector3(0.22, 0.06, 0.36)
-var _radius_m: float = 0.17
+var _radius_m: float = 0.12
+## In-plane horizontal axis of each ring (perpendicular to that arm, pointing forward).
+var _u_l: Vector3 = Vector3(0.0, 0.0, 1.0)
+var _u_r: Vector3 = Vector3(0.0, 0.0, 1.0)
 
 var _left_target_orb: Node3D = null
 var _right_target_orb: Node3D = null
@@ -24,9 +42,48 @@ var _has_prev_r: bool = false
 var _prev_ang_l: float = 0.0
 var _prev_ang_r: float = 0.0
 var _circle_elapsed_s: float = 0.0
+var _sweep_l: float = 0.0
+var _sweep_r: float = 0.0
 
 func _get_set_direction_label(set_num: int) -> String:
-	return "Clockwise" if set_num == 1 else "Counterclockwise"
+	# Side Y-Z plane, both arms together: Set 1 goes over the top toward the front (forward
+	# circles), Set 2 reverses (backward circles). "Clockwise" is ambiguous for mirrored arms.
+	if set_num == 1:
+		return ZenoI18n.pick("Forward", "Ke Depan")
+	return ZenoI18n.pick("Backward", "Ke Belakang")
+
+func _compute_circle_geometry() -> void:
+	var k := clampf(preset.reach_factor_k, 0.35, ComfortProfile.MAX_REACH_FACTOR_K)
+	var a := deg_to_rad(ARM_FORWARD_DEG)
+	var z_off := get_target_distance_offset_m()
+	var arm := minf(profile.left_arm_length_m, profile.right_arm_length_m)
+	var reach := clampf(arm * 0.82, 0.40, 0.54)
+	var sl := profile.get_shoulder_local(ZenoEnums.Hand.LEFT)
+	var sr := profile.get_shoulder_local(ZenoEnums.Hand.RIGHT)
+	var dir_l := Vector3(-cos(a), 0.0, sin(a))
+	var dir_r := Vector3(cos(a), 0.0, sin(a))
+	_center_l_spec = Vector3(sl.x, clampf(sl.y, 0.0, 0.16), sl.z) + dir_l * reach + Vector3(0.0, 0.0, z_off)
+	_center_r_spec = Vector3(sr.x, clampf(sr.y, 0.0, 0.16), sr.z) + dir_r * reach + Vector3(0.0, 0.0, z_off)
+	_u_l = Vector3(sin(a), 0.0, cos(a))
+	_u_r = Vector3(-sin(a), 0.0, cos(a))
+	_radius_m = clampf(arm * k * 0.26, CIRCLE_RADIUS_MIN_M, CIRCLE_RADIUS_MAX_M)
+
+func get_plane_u(is_left: bool) -> Vector3:
+	return _u_l if is_left else _u_r
+
+## Hand position in the ring's own 2D plane coords (forward-ish u, up).
+func _plane_coords(hand_spec: Vector3, center_spec: Vector3, is_left: bool) -> Vector2:
+	var rel := hand_spec - center_spec
+	return Vector2(rel.dot(get_plane_u(is_left)), rel.y)
+
+func _setup_circle_guides() -> void:
+	var tol := _get_tension_tolerance_m()
+	if _uses_left_hand():
+		_left_tension_guide = MechanicalTensionGuide.new()
+		_left_tension_guide.setup_circle(arena_root, body_frame, _center_l_spec, _radius_m, tol, "yz", _u_l)
+	if _uses_right_hand():
+		_right_tension_guide = MechanicalTensionGuide.new()
+		_right_tension_guide.setup_circle(arena_root, body_frame, _center_r_spec, _radius_m, tol, "yz", _u_r)
 
 func _on_start() -> void:
 	_reset_two_set_state()
@@ -34,61 +91,75 @@ func _on_start() -> void:
 	_has_prev_r = false
 	_checkpoint_idx = 0
 	_circle_elapsed_s = 0.0
+	_sweep_l = 0.0
+	_sweep_r = 0.0
+	_compute_circle_geometry()
+	_setup_circle_guides()
 
-	var k := clampf(preset.reach_factor_k, 0.35, ComfortProfile.MAX_REACH_FACTOR_K)
-	var sl := profile.get_shoulder_local(ZenoEnums.Hand.LEFT)
-	var sr := profile.get_shoulder_local(ZenoEnums.Hand.RIGHT)
-	var side_offset := clampf(minf(profile.left_arm_length_m, profile.right_arm_length_m) * k * 0.48, 0.26, 0.36)
-	_center_l_spec = Vector3(sl.x - side_offset, clampf(sl.y, 0.0, 0.16), 0.26)
-	_center_r_spec = Vector3(sr.x + side_offset, clampf(sr.y, 0.0, 0.16), 0.26)
-	_radius_m = clampf(minf(profile.left_arm_length_m, profile.right_arm_length_m) * k * 0.30, 0.14, 0.20)
-
-	var tol := _get_tension_tolerance_m()
 	if _uses_left_hand():
-		_left_tension_guide = MechanicalTensionGuide.new()
-		_left_tension_guide.setup_circle(arena_root, body_frame, _center_l_spec, _radius_m, tol, "yz")
 		_left_target_orb = create_glow_orb(0.055, COL_LEFT_ORB, 0.92)
 	if _uses_right_hand():
-		_right_tension_guide = MechanicalTensionGuide.new()
-		_right_tension_guide.setup_circle(arena_root, body_frame, _center_r_spec, _radius_m, tol, "yz")
 		_right_target_orb = create_glow_orb(0.055, COL_RIGHT_ORB, 0.92)
 
 	_place_checkpoint_targets()
-	status_hint = "Set 1: Extend arms to the sides and circle clockwise"
+	status_hint = ZenoI18n.pick(
+		"Set 1: Arms straight out at shoulder height — small circles forward",
+		"Set 1: Rentangkan lengan lurus setinggi bahu — putar kecil ke depan"
+	)
+
+func apply_target_distance_offset(new_offset_m: float) -> void:
+	super.apply_target_distance_offset(new_offset_m)
+	_compute_circle_geometry()
+	if _left_tension_guide != null:
+		_left_tension_guide.retire()
+		_left_tension_guide = null
+	if _right_tension_guide != null:
+		_right_tension_guide.retire()
+		_right_tension_guide = null
+	_setup_circle_guides()
+	if _left_target_orb != null:
+		_set_node_world_pos(_left_target_orb, _get_checkpoint_pos(_center_l_spec, _checkpoint_idx, true))
+	if _right_target_orb != null:
+		_set_node_world_pos(_right_target_orb, _get_checkpoint_pos(_center_r_spec, _checkpoint_idx, false))
 
 func _on_set_changed(new_set: int) -> void:
 	_checkpoint_idx = 0
 	_circle_elapsed_s = 0.0
+	_sweep_l = 0.0
+	_sweep_r = 0.0
 	_has_prev_l = false
 	_has_prev_r = false
 	_place_checkpoint_targets()
-	status_hint = "Set %d: Circle %s along the tension ring" % [new_set, _get_set_direction_label(new_set)]
+	status_hint = ZenoI18n.pick(
+		"Set %d: Circle %s along the tension ring",
+		"Set %d: Putar %s mengikuti cincin cahaya"
+	) % [new_set, _get_set_direction_label(new_set)]
 
-func _get_checkpoint_pos(center_spec: Vector3, idx: int) -> Vector3:
-	# Side Y-Z plane: Clockwise (Set 1) moves forward-down-back-up; Counterclockwise (Set 2) reverses
+func _get_checkpoint_pos(center_spec: Vector3, idx: int, is_left: bool) -> Vector3:
+	# Ring plane (perpendicular to the arm): Set 1 (forward) goes top -> front -> bottom -> back.
 	var dir_sign := -1.0 if current_set == 1 else 1.0
 	var ang := (PI * 0.5) + dir_sign * float(idx) * (TAU / float(CHECKPOINTS_PER_CIRCLE))
-	return center_spec + Vector3(0.0, sin(ang) * _radius_m, cos(ang) * _radius_m)
+	return center_spec + (get_plane_u(is_left) * cos(ang) + Vector3.UP * sin(ang)) * _radius_m
 
 func _place_checkpoint_targets() -> void:
 	_left_ckpt_hit = false
 	_right_ckpt_hit = false
 	if _left_target_orb != null:
 		_left_target_orb.visible = true
-		_set_node_world_pos(_left_target_orb, _get_checkpoint_pos(_center_l_spec, _checkpoint_idx))
+		_set_node_world_pos(_left_target_orb, _get_checkpoint_pos(_center_l_spec, _checkpoint_idx, true))
 	if _right_target_orb != null:
 		_right_target_orb.visible = true
-		_set_node_world_pos(_right_target_orb, _get_checkpoint_pos(_center_r_spec, _checkpoint_idx))
+		_set_node_world_pos(_right_target_orb, _get_checkpoint_pos(_center_r_spec, _checkpoint_idx, false))
 
 func update_mechanic(
 	dt: float,
 	_head_local_spec: Vector3,
 	_head_fwd_local_spec: Vector3,
 	_head_speed_deg_s: float,
-	prev_left_local_spec: Vector3,
+	_prev_left_local_spec: Vector3,
 	curr_left_local_spec: Vector3,
 	_left_speed_mps: float,
-	prev_right_local_spec: Vector3,
+	_prev_right_local_spec: Vector3,
 	curr_right_local_spec: Vector3,
 	_right_speed_mps: float,
 	_left_roll_deg: float,
@@ -103,7 +174,7 @@ func update_mechanic(
 	var tol := _get_tension_tolerance_m()
 	var dir_sign := -1.0 if current_set == 1 else 1.0
 	var reverse_flow := (current_set == 1)
-	var hit_r := get_effective_hit_radius(preset.target_radius_m + 0.03)
+	var hit_r := minf(get_effective_hit_radius(preset.target_radius_m + 0.03), get_effective_hit_radius(CHECKPOINT_RADIUS_M))
 
 	var left_in_zone := true
 	var right_in_zone := true
@@ -127,32 +198,42 @@ func update_mechanic(
 	_record_tension_sample(both_in_zone)
 
 	if _uses_left_hand() and not _left_ckpt_hit:
-		var ckpt_l := _get_checkpoint_pos(_center_l_spec, _checkpoint_idx)
-		if ZenoGeometry.segment_hit(prev_left_local_spec, curr_left_local_spec, ckpt_l, hit_r):
+		var ckpt_l := _get_checkpoint_pos(_center_l_spec, _checkpoint_idx, true)
+		if _on_ring(curr_left_local_spec, _center_l_spec, true) and curr_left_local_spec.distance_to(ckpt_l) <= hit_r:
 			_left_ckpt_hit = true
 			if _left_target_orb != null:
 				_left_target_orb.visible = false
 			spawn_hit_vfx(ckpt_l, Color(1.0, 0.84, 0.32))
 
 	if _uses_right_hand() and not _right_ckpt_hit:
-		var ckpt_r := _get_checkpoint_pos(_center_r_spec, _checkpoint_idx)
-		if ZenoGeometry.segment_hit(prev_right_local_spec, curr_right_local_spec, ckpt_r, hit_r):
+		var ckpt_r := _get_checkpoint_pos(_center_r_spec, _checkpoint_idx, false)
+		if _on_ring(curr_right_local_spec, _center_r_spec, false) and curr_right_local_spec.distance_to(ckpt_r) <= hit_r:
 			_right_ckpt_hit = true
 			if _right_target_orb != null:
 				_right_target_orb.visible = false
 			spawn_hit_vfx(ckpt_r, Color(1.0, 0.84, 0.32))
 
 	if not both_in_zone:
-		status_hint = "Stay on the circular tension ring!"
+		status_hint = ZenoI18n.pick("Stay on the circular tension ring!", "Tetap ikuti jalur cincin cahaya!")
 	elif not dir_ok:
-		status_hint = "Follow the %s flow direction!" % _get_set_direction_label(current_set)
+		status_hint = ZenoI18n.pick("Follow the %s flow direction!", "Ikuti arah putaran %s!") % _get_set_direction_label(current_set)
 	else:
-		status_hint = "Set %d: Circle %s (%d/%d)" % [current_set, _get_set_direction_label(current_set), reps_in_set, REPS_PER_SET]
+		status_hint = ZenoI18n.pick(
+			"Set %d: Circle %s (%d/%d)",
+			"Set %d: Putar %s (%d/%d)"
+		) % [current_set, _get_set_direction_label(current_set), reps_in_set, get_reps_per_set()]
 
 	if (_left_ckpt_hit or not _uses_left_hand()) and (_right_ckpt_hit or not _uses_right_hand()):
 		_checkpoint_idx += 1
-		if _checkpoint_idx >= CHECKPOINTS_PER_CIRCLE:
+		if _checkpoint_idx >= CHECKPOINTS_PER_CIRCLE and not _circle_is_real():
+			# All checkpoints touched but not a real circle (too fast / no sweep): wait on the last one.
+			_checkpoint_idx = CHECKPOINTS_PER_CIRCLE - 1
+			status_hint = ZenoI18n.pick("Make a full, slow circle along the ring", "Buat satu putaran penuh dan pelan di cincin")
+			_place_checkpoint_targets()
+		elif _checkpoint_idx >= CHECKPOINTS_PER_CIRCLE:
 			_checkpoint_idx = 0
+			_sweep_l = 0.0
+			_sweep_r = 0.0
 			var used_hand := ZenoEnums.Hand.LEFT if hand_mode == ZenoEnums.HandMode.LEFT_ONLY else ZenoEnums.Hand.RIGHT
 			_complete_rep(used_hand, _circle_elapsed_s, _get_set_direction_label(current_set))
 			_circle_elapsed_s = 0.0
@@ -167,10 +248,24 @@ func update_mechanic(
 			_play_haptic("play_haptic_light_touch", ZenoEnums.Hand.RIGHT)
 			_place_checkpoint_targets()
 
+func _on_ring(hand_spec: Vector3, center_spec: Vector3, is_left: bool) -> bool:
+	var r := _plane_coords(hand_spec, center_spec, is_left).length()
+	return absf(r - _radius_m) <= _radius_m * RING_RADIUS_TOL_RATIO
+
+func _circle_is_real() -> bool:
+	if _circle_elapsed_s < MIN_CIRCLE_TIME_S:
+		return false
+	var need := TAU * MIN_SWEEP_RATIO
+	if _uses_left_hand() and _sweep_l < need:
+		return false
+	if _uses_right_hand() and _sweep_r < need:
+		return false
+	return true
+
 func _check_signed_direction(hand_spec: Vector3, center_spec: Vector3, dir_sign: float, is_left: bool) -> bool:
-	var hand_yz := Vector2(hand_spec.z, hand_spec.y)
-	var center_yz := Vector2(center_spec.z, center_spec.y)
-	var ang := atan2(hand_yz.y - center_yz.y, hand_yz.x - center_yz.x)
+	var hand_yz := _plane_coords(hand_spec, center_spec, is_left)
+	var center_yz := Vector2.ZERO
+	var ang := atan2(hand_yz.y, hand_yz.x)
 	var has_prev := _has_prev_l if is_left else _has_prev_r
 	var prev_ang := _prev_ang_l if is_left else _prev_ang_r
 	if is_left:
@@ -182,7 +277,14 @@ func _check_signed_direction(hand_spec: Vector3, center_spec: Vector3, dir_sign:
 	if not has_prev:
 		return true
 	var eval := MechanicsMath.orbit_flow_evaluate_signed(prev_ang, ang, hand_yz, center_yz, dir_sign, _radius_m * 0.45)
-	return float(eval["signed_delta_rad"]) >= -0.06
+	# Correct-direction sweep only accumulates while the hand is actually on the ring.
+	var d := float(eval["effective_delta_rad"]) if _on_ring(hand_spec, center_spec, is_left) else 0.0
+	if is_left:
+		_sweep_l = maxf(0.0, _sweep_l + d)
+	else:
+		_sweep_r = maxf(0.0, _sweep_r + d)
+	# Near the ring centre the angle is jittery; ignore it there (effective delta is 0).
+	return float(eval["effective_delta_rad"]) >= -0.06
 
 func simulate_auto_action() -> void:
 	if _completed:

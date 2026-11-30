@@ -65,7 +65,7 @@ Desktop Simulator, headless acceptance tests, and Android APK export/sideloading
 ### Step A — Refresh the Class Cache (Fresh Clones / New Scripts)
 Always run `--import` once on a fresh checkout or after pulling commits that add new `class_name` scripts so `godot/.godot/global_script_class_cache.cfg` stays current.
 
-### Step B — Run the 108-Assertion Acceptance Suite & Boot Check
+### Step B — Run the 191-Assertion Acceptance Suite & Boot Check
 
 #### Linux
 ```bash
@@ -90,7 +90,7 @@ godot --headless --xr-mode off --path godot --quit-after 2
 
 Expected test summary (exit code `0`, zero parse errors, zero ObjectDB leaks):
 ```text
-TOTAL PASSED: 108 | TOTAL FAILED: 0
+TOTAL PASSED: 191 | TOTAL FAILED: 0
 ```
 
 > **Sandbox Note:** If `user://` cannot be written inside an isolated terminal sandbox, `SaveService` automatically falls back to `/tmp/zenofit_userdata/` without failing persistence.
@@ -108,7 +108,7 @@ ZenoFit writes `calibration_profile.json`, `settings.json`, `sessions.json`, and
 When `Platform.is_xr_active == false`:
 - `xr_camera.fov` sets to **`50.0°`** for comfortable monitor framing (never alters OpenXR headset lenses).
 - **2D helper controls** (bottom shortcut bar + top-right `[Auto-Hit | Next | Pause]` strip during rounds) appear automatically; inside VR headsets they are strictly hidden.
-- Virtual left/right hand spheres auto-hide on menu screens and appear during Calibration, active rounds, or while holding `Q`/`E`.
+- Virtual left/right hands (`Hand_textured.glb` via `ZenoHandVisual`) auto-hide on menu screens and appear during Calibration, active rounds, or while holding `Q`/`E`.
 - On two-set exercises (`Shoulder Press`, `Bicep Curl`, `Arm Circles`, `Lateral Raise`), pressing **`Tab`** or **`Auto-Hit`** simulates 1 rep per press (or advances the `1.6 s` Set 1 -> Set 2 transition).
 
 | Input | Action in Desktop Simulator |
@@ -116,7 +116,7 @@ When `Platform.is_xr_active == false`:
 | **Left Mouse Click** | Click 3D glass UI panels directly (when neither `Q` nor `E` is held) |
 | **Right Mouse Drag** or **Arrow Keys** | Rotate virtual seated camera (`yaw ±85°`, `pitch ±50°`) |
 | **W / S / Z / X** | Shift head forward/back/left/right slightly inside stationary `BodyFrame` |
-| **Hold Q + Mouse** / **Hold E + Mouse** | Move virtual **Left** (`Q`) or **Right** (`E`) hand sphere in 3D |
+| **Hold Q + Mouse** / **Hold E + Mouse** | Move virtual **Left** (`Q`) or **Right** (`E`) hand in 3D |
 | **Mouse Wheel Up / Down** | Extend or retract hand reach depth (`0.15–0.85 m`) |
 | **`[` / `]`** | Rotate simulated wrist roll (`-95° .. +95°` for **Wrist Twist**) |
 | **`Tab`** | Trigger `simulate_auto_action()` on the active exercise |

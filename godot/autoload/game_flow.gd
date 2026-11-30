@@ -9,7 +9,15 @@ const ROUND_INTRO_SECONDS: float = 3.0
 const SINGLE_EXERCISE_SECONDS: float = 45.0
 const QUICK_BREAK_ROUND_SECONDS: float = 30.0
 const ROUND_OUTRO_SECONDS: float = 2.0
+## Timed rounds: when the clock hits 0 no new objects spawn and the live one (e.g. the last Board
+## Smash board) is allowed to resolve (hit or miss). Main ends the round once the arena is idle;
+## this cap is the hard fallback so a round can never hang.
+const WIND_DOWN_MAX_SECONDS: float = 4.5
+## Rep-based rounds (no visible timer) still end after this hidden cap so Quick Break never deadlocks.
+const REP_ROUND_SAFETY_CAP_SECONDS: float = 180.0
 const RESUME_COUNTDOWN_SECONDS: float = 3.0
+const TARGET_DISTANCE_OFFSET_MIN_M: float = -0.10
+const TARGET_DISTANCE_OFFSET_MAX_M: float = 0.25
 
 var current_state: int = ZenoEnums.AppState.BOOT
 var state_before_pause: int = ZenoEnums.AppState.ROUND_PLAY
@@ -23,6 +31,7 @@ var body_frame: BodyFrame = BodyFrame.new()
 var seat_anchor_local_spec: Vector3 = Vector3(0.0, 0.25, -0.08)
 var seated_height_m: float = 1.18
 var settings: Dictionary = {
+	"language": ZenoI18n.LANG_EN,
 	"difficulty": ZenoEnums.DifficultyTier.STANDARD,
 	"hand_mode": ZenoEnums.HandMode.BOTH_HANDS,
 	"input_mode": ZenoEnums.InputMode.CONTROLLER,
@@ -31,7 +40,9 @@ var settings: Dictionary = {
 	"audio_volume": 0.8,
 	"rest_reminder_minutes": 8.0,
 	"hud_distance_m": 1.65,
-	"hud_scale": 1.0
+	"hud_scale": 1.0,
+	"target_distance_offset_m": 0.0,
+	"display_refresh_hz": 72
 }
 
 # Active session & UI flow state
@@ -47,6 +58,9 @@ var round_timer_s: float = 0.0
 var session_elapsed_s: float = 0.0
 var calibration_return_state: int = ZenoEnums.AppState.MAIN_MENU
 var require_explicit_round_completion: bool = false
+var round_winding_down: bool = false
+var wind_down_elapsed_s: float = 0.0
+var rep_round_elapsed_s: float = 0.0
 
 # Resume countdown
 var is_resume_counting_down: bool = false
@@ -84,6 +98,10 @@ func _get_platform() -> Node:
 func _ready() -> void:
 	var svc := _get_save_service()
 	settings = svc.load_settings()
+	ZenoI18n.set_language(String(settings.get("language", ZenoI18n.LANG_EN)))
+	var plat_init := _get_platform()
+	if plat_init != null and plat_init.has_method("set_display_refresh_hz"):
+		plat_init.set_display_refresh_hz(float(settings.get("display_refresh_hz", 72)))
 	var loaded_data := svc.try_load_calibration_profile()
 	has_valid_calibration = bool(loaded_data.get("loaded", false))
 	profile = loaded_data.get("profile", ComfortProfile.create_default())
@@ -120,12 +138,60 @@ func adjust_hud_scale(delta_scale: float) -> float:
 	_get_save_service().save_settings(settings)
 	return updated
 
+func get_target_distance_offset_m() -> float:
+	return clampf(float(settings.get("target_distance_offset_m", 0.0)), TARGET_DISTANCE_OFFSET_MIN_M, TARGET_DISTANCE_OFFSET_MAX_M)
+
+func adjust_target_distance_offset(delta_m: float) -> float:
+	var curr := get_target_distance_offset_m()
+	var updated := snappedf(clampf(curr + delta_m, TARGET_DISTANCE_OFFSET_MIN_M, TARGET_DISTANCE_OFFSET_MAX_M), 0.01)
+	settings["target_distance_offset_m"] = updated
+	_get_save_service().save_settings(settings)
+	return updated
+
 func set_input_mode(mode: int) -> void:
 	var clamped := clampi(mode, ZenoEnums.InputMode.CONTROLLER, ZenoEnums.InputMode.HAND_TRACKING)
 	settings["input_mode"] = clamped
 	if current_state != ZenoEnums.AppState.ROUND_PLAY:
 		active_input_mode = clamped
 	_get_save_service().save_settings(settings)
+
+func get_language() -> String:
+	return ZenoI18n.normalize_language(String(settings.get("language", ZenoI18n.get_language())))
+
+func set_language(lang: String) -> String:
+	var normalized := ZenoI18n.set_language(lang)
+	settings["language"] = normalized
+	_get_save_service().save_settings(settings)
+	var eb := _get_event_bus()
+	if eb != null:
+		eb.language_changed.emit(normalized)
+	return normalized
+
+func get_display_refresh_hz() -> int:
+	return 90 if int(settings.get("display_refresh_hz", 72)) >= 85 else 72
+
+func set_display_refresh_hz(hz: int) -> int:
+	var normalized := 90 if hz >= 85 else 72
+	settings["display_refresh_hz"] = normalized
+	_get_save_service().save_settings(settings)
+	var plat := _get_platform()
+	if plat != null and plat.has_method("set_display_refresh_hz"):
+		plat.set_display_refresh_hz(float(normalized))
+	return normalized
+
+func get_localized_covered_areas() -> Array[String]:
+	var areas: Array[String] = []
+	if not session_lineup.is_empty():
+		var count := mini(session_lineup.size(), current_round_index + 1)
+		for i in range(count):
+			var area := ZenoEnums.get_exercise_area(session_lineup[i])
+			if not areas.has(area):
+				areas.append(area)
+	if areas.is_empty() and not covered_areas.is_empty():
+		return covered_areas
+	if areas.is_empty():
+		areas.append(ZenoI18n.pick("Upper Body", "Tubuh Bagian Atas"))
+	return areas
 
 # ==============================================================================
 # UI Navigation Actions
@@ -234,8 +300,14 @@ func begin_session() -> void:
 
 	_enter_round_intro(0)
 
-func _enter_round_intro(round_idx: int) -> void:
+func _reset_round_end_state() -> void:
 	require_explicit_round_completion = false
+	round_winding_down = false
+	wind_down_elapsed_s = 0.0
+	rep_round_elapsed_s = 0.0
+
+func _enter_round_intro(round_idx: int) -> void:
+	_reset_round_end_state()
 	current_round_index = round_idx
 	round_timer_s = ROUND_INTRO_SECONDS
 	var ex := get_current_exercise_id()
@@ -277,11 +349,20 @@ func advance_round_timer(dt: float) -> void:
 	elif current_state == ZenoEnums.AppState.ROUND_PLAY:
 		session_elapsed_s += dt
 		if require_explicit_round_completion:
-			round_timer_s = maxf(0.0, round_timer_s - dt)
+			# Rep/set-based round: no countdown, it ends when the mechanic reports completion.
+			rep_round_elapsed_s += dt
+			if rep_round_elapsed_s >= REP_ROUND_SAFETY_CAP_SECONDS:
+				_finish_current_round()
+		elif round_winding_down:
+			wind_down_elapsed_s += dt
+			if wind_down_elapsed_s >= WIND_DOWN_MAX_SECONDS:
+				_finish_current_round()
 		else:
 			round_timer_s -= dt
 			if round_timer_s <= 0.0:
-				_finish_current_round()
+				round_timer_s = 0.0
+				round_winding_down = true
+				wind_down_elapsed_s = 0.0
 
 	elif current_state == ZenoEnums.AppState.ROUND_OUTRO:
 		round_timer_s -= dt
@@ -291,12 +372,19 @@ func advance_round_timer(dt: float) -> void:
 			else:
 				finish_session_to_results()
 
+## Desktop "Next" / KEY_N: skip the intro countdown or end the current round right away.
+func skip_current_phase() -> void:
+	if current_state == ZenoEnums.AppState.ROUND_INTRO:
+		round_timer_s = 0.01
+	elif current_state == ZenoEnums.AppState.ROUND_PLAY:
+		_finish_current_round()
+
 func complete_active_round() -> void:
 	if current_state == ZenoEnums.AppState.ROUND_PLAY:
 		_finish_current_round()
 
 func _finish_current_round() -> void:
-	require_explicit_round_completion = false
+	_reset_round_end_state()
 	var prev_sum := 0
 	for s in round_scores:
 		prev_sum += s
@@ -309,14 +397,14 @@ func _finish_current_round() -> void:
 	round_timer_s = ROUND_OUTRO_SECONDS
 	_transition_to(ZenoEnums.AppState.ROUND_OUTRO)
 
-func pause_session(reason: int, message: String = "Session Paused") -> bool:
+func pause_session(reason: int, message: String = "") -> bool:
 	if current_state != ZenoEnums.AppState.ROUND_INTRO \
 		and current_state != ZenoEnums.AppState.ROUND_PLAY \
 		and current_state != ZenoEnums.AppState.ROUND_OUTRO:
 		return false
 	state_before_pause = current_state
 	current_pause_reason = reason
-	pause_message = message
+	pause_message = ZenoI18n.get_pause_message(reason, active_input_mode) if message.is_empty() else message
 	is_resume_counting_down = false
 	var plat := _get_platform()
 	if reason == ZenoEnums.PauseReason.AUTO_PAUSE_LAP and plat != null:
@@ -324,7 +412,7 @@ func pause_session(reason: int, message: String = "Session Paused") -> bool:
 	_transition_to(ZenoEnums.AppState.PAUSED)
 	var eb := _get_event_bus()
 	if eb != null:
-		eb.session_paused.emit(reason, message)
+		eb.session_paused.emit(reason, pause_message)
 	return true
 
 func request_resume_with_countdown() -> void:
@@ -370,7 +458,7 @@ func finish_session_to_results() -> void:
 	_transition_to(ZenoEnums.AppState.RESULTS)
 
 func return_to_main_menu() -> void:
-	require_explicit_round_completion = false
+	_reset_round_end_state()
 	is_resume_counting_down = false
 	var plat := _get_platform()
 	if plat != null:

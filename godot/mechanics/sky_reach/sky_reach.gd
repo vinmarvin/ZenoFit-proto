@@ -1,24 +1,85 @@
 class_name SkyReachMechanic
 extends MechanicBase
 
-## Sky Reach (Diagonal Overhead Reach <= 45 deg Gaze Elevation).
-## Reaches diagonally forward-up to catch gently descending glowing lanterns.
+## Sky Reach (Diagonal Overhead Lift & Release <= 45 deg Gaze Elevation).
+## Scoop a glowing lantern near chest level, lift diagonally upward to the sky ring,
+## and hold briefly (0.40 s) to release it upward (prevents static overhead hand-park spam).
 
 const MINT_LANTERN := Color(0.45, 0.90, 0.78)
 const GOLD_LANTERN := Color(0.98, 0.85, 0.36)
+const PICKUP_RING_COL := Color(0.42, 0.88, 0.78)
+const RELEASE_HOLD_REQUIRED_S: float = 0.40
+const RESPAWN_DELAY_S: float = 0.35
+const PICKUP_DROP_BELOW_SHOULDER_M: float = 0.22
+const PICKUP_Z_M: float = 0.40
+const RELEASE_REACH_K_BONUS: float = 0.10
+const RELEASE_Z_BONUS_M: float = 0.08
 
-var _active_node: Node3D = null
+var _active_lantern: Node3D = null
+var _pickup_ring: Node3D = null
+var _release_ring: Node3D = null
+var _release_charge_disc: MeshInstance3D = null
+var _release_charge_mat: StandardMaterial3D = null
+var _guide_nodes: Array[Node3D] = []
+
 var _active_hand: int = ZenoEnums.Hand.LEFT
-var _catch_pos_spec: Vector3 = Vector3.ZERO
-var _curr_pos_spec: Vector3 = Vector3.ZERO
+var _pickup_pos_spec: Vector3 = Vector3.ZERO
+var _release_pos_spec: Vector3 = Vector3.ZERO
+var _lantern_pos_spec: Vector3 = Vector3.ZERO
 var _is_golden: bool = false
+var _is_carrying: bool = false
+var _release_hold_s: float = 0.0
 var _elapsed_s: float = 0.0
+var _anim_s: float = 0.0
+var _respawn_timer_s: float = 0.0
 var _spawn_count: int = 0
 
 func _on_start() -> void:
 	_spawn_count = 0
+	_respawn_timer_s = 0.0
+	_anim_s = 0.0
 	_spawn_lantern()
 	status_hint = ZenoEnums.get_exercise_cue(exercise_id)
+
+func _compute_pair_positions() -> void:
+	var side_sign := -1.0 if _active_hand == ZenoEnums.Hand.LEFT else 1.0
+	var arm_len := profile.get_arm_length_m(_active_hand)
+	var shoulder := profile.get_shoulder_local(_active_hand)
+	var z_off := get_target_distance_offset_m()
+
+	# Pickup sits low (just above the lap / desk edge) so the lift covers a long vertical range.
+	_pickup_pos_spec = Vector3(
+		shoulder.x + side_sign * 0.02,
+		clampf(shoulder.y - PICKUP_DROP_BELOW_SHOULDER_M, -0.22, 0.0),
+		clampf(PICKUP_Z_M + z_off, 0.28, 0.66)
+	)
+
+	# Release ring sits near full (still comfortable) arm extension, up and forward, so the
+	# stretch is felt; gaze elevation stays capped at 45 deg by sky_reach_placement.
+	var placement := MechanicsMath.sky_reach_placement(
+		arm_len, minf(preset.reach_factor_k + RELEASE_REACH_K_BONUS, ComfortProfile.MAX_REACH_FACTOR_K),
+		preset.reach_elevation_phi_deg, shoulder
+	)
+	var candidate: Vector3 = placement["position"]
+	var lateral_offsets := [0.0, 0.09, -0.04, 0.12]
+	candidate.x += float(lateral_offsets[_spawn_count % lateral_offsets.size()]) * side_sign
+	candidate.z = clampf(candidate.z + RELEASE_Z_BONUS_M + z_off, 0.40, 0.76)
+	var resolved := profile.resolve_obstacle_free_position(candidate, preset.target_radius_m)
+	_release_pos_spec = resolved["position"]
+
+func apply_target_distance_offset(new_offset_m: float) -> void:
+	super.apply_target_distance_offset(new_offset_m)
+	if _active_lantern == null:
+		return
+	_compute_pair_positions()
+	if _pickup_ring != null:
+		_set_node_world_pos(_pickup_ring, _pickup_pos_spec)
+	if _release_ring != null:
+		_set_node_world_pos(_release_ring, _release_pos_spec)
+	_layout_guide_beads()
+	if not _is_carrying:
+		_lantern_pos_spec = _pickup_pos_spec
+		_set_node_world_pos(_active_lantern, _lantern_pos_spec)
 
 func update_mechanic(
 	dt: float,
@@ -34,69 +95,175 @@ func update_mechanic(
 	_left_roll_deg: float,
 	_right_roll_deg: float
 ) -> void:
-	if _active_node == null:
-		_spawn_lantern()
+	_anim_s += dt
+	if is_exercise_completed():
+		status_hint = ZenoI18n.pick("All lanterns released! Lovely stretch", "Semua lentera terbang! Peregangan mantap")
+		return
+	if _active_lantern == null:
+		if _respawn_timer_s > 0.0:
+			_respawn_timer_s -= dt
+			if _respawn_timer_s <= 0.0:
+				_spawn_lantern()
+		else:
+			_spawn_lantern()
 		return
 
 	_elapsed_s += dt
-	_curr_pos_spec.y -= 0.34 * dt
-	_set_node_world_pos(_active_node, _curr_pos_spec)
-	_active_node.rotate_y(dt * 1.1)
+	var prev_hand := prev_left_local_spec if _active_hand == ZenoEnums.Hand.LEFT else prev_right_local_spec
+	var curr_hand := curr_left_local_spec if _active_hand == ZenoEnums.Hand.LEFT else curr_right_local_spec
+	var eval_hand := ZenoGeometry.closest_point_on_segment(_pickup_pos_spec, prev_hand, curr_hand) if not _is_carrying else curr_hand
+	var pickup_r := get_effective_hit_radius(preset.target_radius_m + 0.03)
+	var release_r := get_effective_hit_radius(preset.target_radius_m + 0.04)
 
-	var req_hand := ZenoEnums.TargetHand.LEFT if _active_hand == ZenoEnums.Hand.LEFT else ZenoEnums.TargetHand.RIGHT
-	var hit_radius := get_effective_hit_radius(preset.target_radius_m + 0.02)
-	var hit_l := ZenoGeometry.check_valid_hand_hit(
-		ZenoEnums.Hand.LEFT, profile.left_enabled, hand_mode, req_hand,
-		_curr_pos_spec, hit_radius, prev_left_local_spec, curr_left_local_spec
+	var eval := MechanicsMath.sky_reach_evaluate_lift_release(
+		eval_hand, _pickup_pos_spec, _release_pos_spec, _is_carrying, _release_hold_s, dt,
+		pickup_r, release_r, RELEASE_HOLD_REQUIRED_S
 	)
-	var hit_r := ZenoGeometry.check_valid_hand_hit(
-		ZenoEnums.Hand.RIGHT, profile.right_enabled, hand_mode, req_hand,
-		_curr_pos_spec, hit_radius, prev_right_local_spec, curr_right_local_spec
-	)
-	if hit_l or hit_r:
-		var used_hand := ZenoEnums.Hand.LEFT if hit_l else ZenoEnums.Hand.RIGHT
-		_catch_lantern(used_hand)
+
+	var just_picked := bool(eval["just_picked_up"])
+	_is_carrying = bool(eval["carrying"])
+	_release_hold_s = float(eval["hold_s"])
+	var hold_ratio := float(eval["hold_ratio"])
+
+	if just_picked:
+		if _pickup_ring != null:
+			_pickup_ring.visible = false
+		spawn_prime_vfx(_pickup_pos_spec, PICKUP_RING_COL)
+		_play_haptic("play_haptic_light_touch", _active_hand)
+
+	if _is_carrying:
+		var target_carry := curr_hand + Vector3(0.0, 0.04, 0.0)
+		_lantern_pos_spec = _lantern_pos_spec.lerp(target_carry, clampf(dt * 18.0, 0.0, 1.0))
+		_set_node_world_pos(_active_lantern, _lantern_pos_spec)
+		_active_lantern.rotate_y(dt * 1.4)
+		_update_release_charge_visual(hold_ratio, bool(eval["in_release_zone"]))
+
+		if bool(eval["released"]):
+			_release_lantern()
+			return
+		elif bool(eval["in_release_zone"]):
+			status_hint = ZenoI18n.pick("Hold steady to release lantern... %.0f%%", "Tahan sebentar untuk melepas lentera... %.0f%%") % clampf(hold_ratio * 100.0, 0.0, 100.0)
+		else:
+			status_hint = ZenoI18n.pick("Lift diagonally up to the glowing sky ring", "Angkat diagonal ke atas menuju cincin langit")
+	else:
+		var bob_y := sin(_anim_s * 3.0) * 0.016
+		_set_node_world_pos(_active_lantern, _pickup_pos_spec + Vector3(0.0, bob_y, 0.0))
+		_active_lantern.rotate_y(dt * 0.9)
+		_update_release_charge_visual(0.0, false)
+		var side_lbl := ZenoI18n.pick("left", "kiri") if _active_hand == ZenoEnums.Hand.LEFT else ZenoI18n.pick("right", "kanan")
+		status_hint = ZenoI18n.pick("Reach chest-low with your %s hand to scoop the lantern", "Raih setinggi dada dengan tangan %s untuk ambil lentera") % side_lbl
+
+func _update_release_charge_visual(hold_ratio: float, in_zone: bool) -> void:
+	if _release_charge_disc == null or _release_charge_mat == null:
 		return
+	var s := lerpf(0.08, 1.0, clampf(hold_ratio, 0.0, 1.0))
+	_release_charge_disc.scale = Vector3(s, 1.0, s)
+	var col := GOLD_LANTERN if _is_golden else MINT_LANTERN
+	_release_charge_mat.albedo_color = Color(col.r, col.g, col.b, 0.56 if in_zone else 0.24)
+	_release_charge_mat.emission = col
+	_release_charge_mat.emission_energy_multiplier = 0.85 if in_zone else 0.45
 
-	if _curr_pos_spec.y < _catch_pos_spec.y - 0.26:
-		_record_miss_and_notify()
-		status_hint = "Reach smoothly upward as it descends"
-		_retire_node(_active_node)
-		_active_node = null
+func _layout_guide_beads() -> void:
+	for i in range(_guide_nodes.size()):
+		var t := 0.22 + 0.18 * float(i)
+		_set_node_world_pos(_guide_nodes[i], _pickup_pos_spec.lerp(_release_pos_spec, t))
+
+func _retire_stage_props() -> void:
+	for node in [_pickup_ring, _release_ring]:
+		if node != null:
+			_retire_node(node)
+	_pickup_ring = null
+	_release_ring = null
+	_release_charge_disc = null
+	_release_charge_mat = null
+	for g in _guide_nodes:
+		if g != null:
+			_retire_node(g)
+	_guide_nodes.clear()
 
 func _spawn_lantern() -> void:
+	_retire_stage_props()
 	_active_hand = pick_hand_for_spawn(_spawn_count)
 	_spawn_count += 1
 	_is_golden = (_spawn_count % 4 == 0)
-	var arm_len := profile.get_arm_length_m(_active_hand)
-	var shoulder := profile.get_shoulder_local(_active_hand)
-	var placement := MechanicsMath.sky_reach_placement(
-		arm_len, preset.reach_factor_k, preset.reach_elevation_phi_deg, shoulder
-	)
-	var candidate: Vector3 = placement["position"]
-	var jitter_x := 0.05 if (_spawn_count % 2 == 0) else -0.04
-	candidate.x += jitter_x
-	var resolved := profile.resolve_obstacle_free_position(candidate, preset.target_radius_m)
-	_catch_pos_spec = resolved["position"]
-	_curr_pos_spec = _catch_pos_spec + Vector3(0.0, 0.24, 0.0)
+	_is_carrying = false
+	_release_hold_s = 0.0
 	_elapsed_s = 0.0
 
-	var col := GOLD_LANTERN if _is_golden else MINT_LANTERN
-	_active_node = create_lantern_prop(col, 1.05 if _is_golden else 0.90)
-	_set_node_world_pos(_active_node, _curr_pos_spec)
-	status_hint = "Reach up with your %s hand" % ("left" if _active_hand == ZenoEnums.Hand.LEFT else "right")
+	_compute_pair_positions()
+	_lantern_pos_spec = _pickup_pos_spec
 
-func _catch_lantern(hand: int) -> void:
+	var col := GOLD_LANTERN if _is_golden else MINT_LANTERN
+	_pickup_ring = create_glow_ring(0.11, 0.012, PICKUP_RING_COL, 0.68)
+	_set_node_world_pos(_pickup_ring, _pickup_pos_spec)
+	_pickup_ring.rotation.y = body_frame.get_godot_yaw_rad()
+
+	_release_ring = create_glow_ring(0.13, 0.014, col, 0.82)
+	_set_node_world_pos(_release_ring, _release_pos_spec)
+	_release_ring.basis = Basis(Vector3.UP, body_frame.get_godot_yaw_rad()) * Basis(Vector3.RIGHT, deg_to_rad(-22.0))
+
+	var disc := CylinderMesh.new()
+	disc.top_radius = 0.105
+	disc.bottom_radius = 0.105
+	disc.height = 0.004
+	disc.radial_segments = 24
+	_release_charge_mat = _make_clean_material(col, 0.50, 0.28)
+	_release_charge_disc = _attach_mesh(disc, _release_charge_mat, _release_ring)
+	_release_charge_disc.rotation_degrees = Vector3(90.0, 0.0, 0.0)
+	_update_release_charge_visual(0.0, false)
+
+	var bead_mesh := SphereMesh.new()
+	bead_mesh.radius = 0.011
+	bead_mesh.height = 0.022
+	bead_mesh.radial_segments = 10
+	bead_mesh.rings = 6
+	var guide_mat := _make_clean_material(col, 0.45, 0.42)
+	for i in range(4):
+		var mi := _attach_mesh(bead_mesh, guide_mat, arena_root)
+		_guide_nodes.append(mi)
+	_layout_guide_beads()
+
+	_active_lantern = create_lantern_prop(col, 1.05 if _is_golden else 0.90)
+	_set_node_world_pos(_active_lantern, _lantern_pos_spec)
+	var side_lbl := ZenoI18n.pick("left", "kiri") if _active_hand == ZenoEnums.Hand.LEFT else ZenoI18n.pick("right", "kanan")
+	status_hint = ZenoI18n.pick("Reach chest-low with your %s hand to scoop the lantern", "Raih setinggi dada dengan tangan %s untuk ambil lentera") % side_lbl
+
+func _release_lantern() -> void:
 	var bonus := 50 if _is_golden else 0
-	var res := _record_hit_and_notify(hand, _elapsed_s, 1.4, _is_golden, bonus)
-	_play_haptic("play_haptic_light_touch", hand)
-	status_hint = "Nice reach! +%d" % int(res["combo_points"])
-	if _active_node != null:
-		_retire_node(_active_node)
-		_active_node = null
+	var res := _record_hit_and_notify(_active_hand, minf(_elapsed_s, 2.0), 2.2, _is_golden, bonus)
+	_play_haptic("play_haptic_solid_strike" if _is_golden else "play_haptic_light_touch", _active_hand)
+	var col := GOLD_LANTERN if _is_golden else MINT_LANTERN
+	spawn_hit_vfx(_release_pos_spec, col)
+	status_hint = ZenoI18n.pick("Sky Lantern Released! +%d", "Lentera Terbang! +%d") % int(res["combo_points"])
+	_count_rep()
+
+	_retire_stage_props()
+	if _active_lantern != null:
+		var released_node := _active_lantern
+		_active_lantern = null
+		if arena_root != null and arena_root.is_inside_tree() and released_node.is_inside_tree():
+			var end_world := body_frame.to_godot_world(_release_pos_spec + Vector3(0.0, 0.75, 0.12))
+			var tw := released_node.create_tween()
+			tw.set_parallel(true)
+			tw.tween_property(released_node, "global_position", end_world, 0.85).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+			tw.tween_property(released_node, "scale", Vector3.ONE * 0.12, 0.85)
+			tw.chain().tween_callback(released_node.queue_free)
+		else:
+			_retire_node(released_node)
+
+	_is_carrying = false
+	_release_hold_s = 0.0
+	_respawn_timer_s = RESPAWN_DELAY_S
 
 func simulate_auto_action() -> void:
-	if _active_node == null:
+	if _active_lantern == null:
 		_spawn_lantern()
-	_elapsed_s = 0.4
-	_catch_lantern(_active_hand)
+	_elapsed_s = 0.65
+	_release_lantern()
+
+func clear_arena() -> void:
+	_retire_stage_props()
+	if _active_lantern != null:
+		_retire_node(_active_lantern)
+		_active_lantern = null
+	super.clear_arena()

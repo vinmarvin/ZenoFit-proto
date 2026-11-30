@@ -13,9 +13,18 @@ var preset: DifficultyPreset
 var hand_mode: int = ZenoEnums.HandMode.BOTH_HANDS
 var arena_root: Node3D
 var status_hint: String = ""
+var target_distance_offset_m: float = 0.0
 
 var left_grasping: bool = true
 var right_grasping: bool = true
+
+var has_strike_kinematics: bool = false
+var prev_left_tip_spec: Vector3 = Vector3.ZERO
+var curr_left_tip_spec: Vector3 = Vector3.ZERO
+var left_tip_speed_mps: float = 0.0
+var prev_right_tip_spec: Vector3 = Vector3.ZERO
+var curr_right_tip_spec: Vector3 = Vector3.ZERO
+var right_tip_speed_mps: float = 0.0
 
 var _fallback_tracker: ZenoScoring.RoundScoreTracker = null
 var _fallback_tempo: AdaptiveTempo = null
@@ -34,6 +43,11 @@ func setup(
 	preset = p_preset
 	hand_mode = p_profile.get_effective_hand_mode(p_hand_mode)
 	arena_root = p_arena_root
+	has_strike_kinematics = false
+	reps_done = 0
+	_winding_down = false
+	var gf := _gf()
+	target_distance_offset_m = clampf(gf.get_target_distance_offset_m(), -0.10, 0.25) if gf != null else clampf(target_distance_offset_m, -0.10, 0.25)
 	clear_arena()
 	_on_start()
 
@@ -72,11 +86,96 @@ func simulate_auto_action() -> void:
 func has_two_set_completion() -> bool:
 	return false
 
+# ------------------------------------------------------------------------------
+# Round pacing: rep goals (no visible timer) and the timed-round wind-down
+# ------------------------------------------------------------------------------
+var reps_done: int = 0
+var _winding_down: bool = false
+
+func _is_quick_break() -> bool:
+	var gf := _gf()
+	return gf != null and bool(gf.get("is_quick_break_mode"))
+
+## Single-set rep goal for this exercise (0 = timed round). Two-set mechanics override pacing.
+func get_rep_goal() -> int:
+	return ZenoEnums.get_rep_goal(exercise_id, _is_quick_break())
+
+## Rep-based rounds have no countdown: they end when is_exercise_completed() turns true.
+func is_rep_based() -> bool:
+	return has_two_set_completion() or get_rep_goal() > 0
+
 func is_exercise_completed() -> bool:
-	return false
+	var goal := get_rep_goal()
+	return goal > 0 and reps_done >= goal
+
+## [done, total] reps for the HUD progress readout.
+func get_rep_progress() -> Vector2i:
+	return Vector2i(mini(reps_done, get_rep_goal()), get_rep_goal())
+
+func _count_rep() -> void:
+	reps_done += 1
+	if is_exercise_completed():
+		spawn_celebration_vfx(true)
 
 func get_set_display_text() -> String:
+	var goal := get_rep_goal()
+	if goal > 0:
+		if is_exercise_completed():
+			return ZenoI18n.pick("%d / %d reps  •  Complete!", "%d / %d repetisi  •  Selesai!") % [goal, goal]
+		return ZenoI18n.pick("Rep %d / %d", "Repetisi %d / %d") % [reps_done, goal]
 	return ""
+
+## Timed round clock hit 0: stop spawning new objects, let the live one resolve.
+func begin_wind_down() -> void:
+	_winding_down = true
+
+func is_winding_down() -> bool:
+	return _winding_down
+
+## True while an interactive object is still live (e.g. a board in flight). Main waits for this
+## to turn false (screen clear) before ending a timed round.
+func has_pending_interaction() -> bool:
+	return false
+
+func requires_hand_tracking() -> bool:
+	return true
+
+func uses_hand_strike() -> bool:
+	return false
+
+## Hand pose the mechanic wants the ZenoHandVisual hands to show right now.
+## HAND_POSE_NONE = follow controller/hand-tracking finger curls.
+const HAND_POSE_NONE: int = 0
+const HAND_POSE_FIST: int = 1
+const HAND_POSE_CUP: int = 2
+
+func get_hand_pose_override() -> int:
+	return HAND_POSE_FIST if uses_hand_strike() else HAND_POSE_NONE
+
+func set_strike_kinematics(
+	p_prev_l_tip: Vector3,
+	p_curr_l_tip: Vector3,
+	p_l_tip_spd: float,
+	p_prev_r_tip: Vector3,
+	p_curr_r_tip: Vector3,
+	p_r_tip_spd: float
+) -> void:
+	has_strike_kinematics = true
+	prev_left_tip_spec = p_prev_l_tip
+	curr_left_tip_spec = p_curr_l_tip
+	left_tip_speed_mps = p_l_tip_spd
+	prev_right_tip_spec = p_prev_r_tip
+	curr_right_tip_spec = p_curr_r_tip
+	right_tip_speed_mps = p_r_tip_spd
+
+func get_target_distance_offset_m() -> float:
+	var gf := _gf()
+	if gf != null and gf.has_method("get_target_distance_offset_m"):
+		target_distance_offset_m = clampf(gf.get_target_distance_offset_m(), -0.10, 0.25)
+	return clampf(target_distance_offset_m, -0.10, 0.25)
+
+func apply_target_distance_offset(new_offset_m: float) -> void:
+	target_distance_offset_m = clampf(new_offset_m, -0.10, 0.25)
 
 func _get_autoload(autoload_name: String) -> Node:
 	if arena_root != null and arena_root.is_inside_tree():
@@ -156,8 +255,11 @@ func _set_node_world_rot(node: Node3D, rot_rad: Vector3) -> void:
 		return
 	node.rotation = rot_rad
 
-func _retire_node(node: Node3D) -> void:
-	if node == null:
+func _retire_node(node_ref) -> void:
+	if node_ref == null or not is_instance_valid(node_ref):
+		return
+	var node := node_ref as Node3D
+	if node == null or node.is_queued_for_deletion():
 		return
 	if node.is_inside_tree():
 		node.queue_free()

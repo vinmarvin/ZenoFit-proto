@@ -40,11 +40,11 @@
 ### 2.2 The 60 second path (identical on every device)
 
 
-| Hold                                               | 20 seconds looking at | Why we chose it |
-| -------------------------------------------------- | --------------------- | --------------- |
-| Start view                                         |                       |                 |
-| **Worst view** (most triangles or splats in sight) |                       |                 |
-| Asset up close                                     |                       |                 |
+| Hold                                               | 20 seconds looking at | Why we chose it                                                                     |
+| -------------------------------------------------- | --------------------- | ----------------------------------------------------------------------------------- |
+| Start view                                         | Main Menu             | Karena di main menu tidak banyak object 3D hanya zeno dan tampilan UI + environment |
+| **Worst view** (most triangles or splats in sight) | Mini Game Board Smash | Karena pada mini game ini, game harus bisa menspawn obejct 3d beberapa kali         |
+| Asset up close                                     |                       |                                                                                     |
 
 ### 2.3 Settings per run
 
@@ -82,13 +82,11 @@
 
 ## 4 · Verdict per device
 
-> A budget is met only if the **worst view** holds the refresh rate. The average of a calm view does not count.
 
-
-| Device | Budget (ms) | Measured at the worst view | Met or not met | Bottleneck: CPU or GPU, and the number that shows it |
-| ------ | ----------- | -------------------------- | -------------- | ---------------------------------------------------- |
-|        |             |                            |                |                                                      |
-|        |             |                            |                |                                                      |
+| Device  | Budget (ms) | Measured at the worst view | Met or not met | Bottleneck: CPU or GPU, and the number that shows it |
+| ------- | ----------- | -------------------------- | -------------- | ---------------------------------------------------- |
+| Quest 2 |             |                            |                |                                                      |
+|         |             |                            |                |                                                      |
 
 ---
 
@@ -122,8 +120,6 @@ The bottleneck on the low end headset is the ___, because ___ (number).
 **Our measurement** can be trusted for ___, but not for ___, because ___.
 **On the low end headset, our build still cannot** ___.
 
-> If your build did not run on a headset at all, this section is where you earn points: the first error you saw, the first thing you tried, and exactly what was and was not measured.
-
 ---
 
 ## 8 · AI Use Statement (Level C)
@@ -132,7 +128,7 @@ The bottleneck on the low end headset is the ___, because ___ (number).
 | Item                               | Our answer                                                         |
 | ---------------------------------- | ------------------------------------------------------------------ |
 | Level                              | C (working aid, disclosed)                                         |
-| Tools (name and version)           |                                                                    |
+| Tools (name and version)           | Blender, Antigravity, and Claude                                   |
 | What we used them for              |                                                                    |
 | What we checked ourselves, and how |                                                                    |
 | Confirmation                       | Every number in Sections 3, 4 and 6 was read from a headset by us. |

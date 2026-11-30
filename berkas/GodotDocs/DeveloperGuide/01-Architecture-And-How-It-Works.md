@@ -23,7 +23,7 @@ flowchart TD
     TwoSet --> ArmCircles["ArmCirclesMechanic (Side Y-Z Plane)"]
     DirTwoSet --> TensionGuide["MechanicalTensionGuide (Catmull-Rom / Torus)"]
     ArmCircles --> TensionGuide
-    Autoloads --> Core["Core: ZenoEnums, SpecSpace, BodyFrame, ComfortProfile, DifficultyPreset, ZenoGeometry, MechanicsMath, SessionDraw, ZenoScoring, AdaptiveTempo"]
+    Autoloads --> Core["Core: ZenoI18n, ZenoEnums, SpecSpace, BodyFrame, ComfortProfile, DifficultyPreset, ZenoGeometry, MechanicsMath, SessionDraw, ZenoScoring, AdaptiveTempo"]
 ```
 
 ### Scene Tree Composition (`godot/main.tscn` + Runtime Nodes)
@@ -31,27 +31,29 @@ flowchart TD
 - **Runtime nodes mounted by `Main._ready()`:** `WorldEnvironment`, `DirectionalLight3D` (`shadow_enabled = false`), `StaticSeatedReferencePlatform` (hidden automatically once `Environment.glb` loads), `ZenDojoEnvironment` (`dojo_env_root`), `SessionArena` (`arena_root`), `FloatingMascotCoach` (`mascot_coach`), `WorldUI` (`world_ui`), `LeftHandTip`, `RightHandTip`, `LeftMenuRay`, and `RightMenuRay`.
 
 ### Key Autoloads (`godot/project.godot`)
-- `EventBus` (`autoload/event_bus.gd`): Decoupled signal bus exposing 10 signals (`state_changed`, `round_started`, `round_ended`, `target_hit`, `target_missed`, `session_paused`, `resume_countdown_tick`, `safety_cue`, `mascot_poked`, `mascot_demo_requested`).
+- `EventBus` (`autoload/event_bus.gd`): Decoupled signal bus exposing 11 signals (`state_changed`, `round_started`, `round_ended`, `target_hit`, `target_missed`, `session_paused`, `resume_countdown_tick`, `safety_cue`, `mascot_poked`, `mascot_demo_requested`, `language_changed`).
 - `Platform` (`autoload/platform.gd`): Isolates OpenXR initialization (`Reference Space = Local / Seated`), strict Session Input Lock pose sampling (`sample_input_pose`, including `hand_tracking_sim` on Desktop Simulator), UI pointer ray construction (`get_ui_pointer_ray`), controller haptics (`play_haptic_light_touch`, `play_haptic_light_strike`, `play_haptic_solid_strike`), Passthrough blend mode (`set_passthrough`), recenter signaling (`tracking_origin_recentered`), procedural WAV audio (`wood_crack`, `chime`, `gong`, `menu_click`, `miss`), and looped OGG background music (`play_music(track)` / `stop_music()`, `0.8 s` cross-fade, volume = `audio_volume` x `MUSIC_GAIN 0.55`). `Main._on_flow_state_changed()` picks the track via `ZenoMusic.track_for_state()` ([`godot/core/music_director.gd`](../../../godot/core/music_director.gd)): `MainMenu_BGM` on menu screens, `Workout_Play` for the whole session (rounds + pause), `Workout_Complete` looping on Results.
 - `SaveService` (`autoload/save_service.gd`, `SaveServiceClass`): Local JSON read/write (`calibration_profile.json`, `settings.json`, `sessions.json`, `personal_best.json`) under `user://` with automatic `/tmp/zenofit_userdata/` fallback in sandboxed/headless runs.
-- `GameFlow` (`autoload/game_flow.gd`, `GameFlowController`): State machine across 16 `ZenoEnums.AppState` values driving the 11-screen flow, `active_input_mode` session lock, `hud_distance_m` (`1.30–2.20 m`) & `hud_scale` (`0.85–1.20x`) persistence, 5-round `Quick Break` playlist across **11 curated exercises**, explicit two-set round completion (`require_explicit_round_completion` / `complete_active_round()`), and score/rank/personal-best aggregation.
+- `GameFlow` (`autoload/game_flow.gd`, `GameFlowController`): State machine across 16 `ZenoEnums.AppState` values driving the 11-screen flow, `active_input_mode` session lock, `hud_distance_m` (`1.30–2.20 m`), `hud_scale` (`0.85–1.20x`), & `target_distance_offset_m` (`-0.10 .. +0.25 m`) persistence, 5-round `Quick Break` playlist across **11 curated exercises**, explicit two-set round completion (`require_explicit_round_completion` / `complete_active_round()`), and score/rank/personal-best aggregation.
 
 ---
 
 ## 2. Per-Frame Execution Pipeline (`Main._process`)
 
-1. **Desktop Simulator Input (`_handle_desktop_simulator_input`, Non-XR only):** Updates virtual head pose (`xr_camera`), virtual left/right hand sphere positions (`Q` / `E` + mouse + wheel depth), and simulated wrist roll (`[` / `]`) when `Platform.is_xr_active == false`.
+1. **Desktop Simulator Input (`_handle_desktop_simulator_input`, Non-XR only):** Updates virtual head pose (`xr_camera`), virtual left/right hand positions (`Q` / `E` + mouse + wheel depth; rendered as `ZenoHandVisual` hands facing the camera yaw), and simulated wrist roll (`[` / `]`) when `Platform.is_xr_active == false`.
 2. **Stationary `BodyFrame` Guard (`_sync_xr_camera_body_frame`):** Rebuilds `GameFlow.body_frame` strictly once on initial valid XR camera pose (`_has_initial_xr_pose`), during Calibration Step 1 (`SEAT_ANCHOR`), or on explicit View Recenter (`_recenter_seated_view`) — NEVER per frame during gameplay or menu browsing. `_sync_dojo_floor_transform()` keeps `dojo_env_root` and `floor_platform` anchored at `BodyFrame` local `(0.0, -0.68, 0.0)`.
-3. **Session Input Lock Sampling (`_update_tracked_poses`):** Uses `GameFlow.active_input_mode` inside `ROUND_INTRO / ROUND_PLAY / ROUND_OUTRO` (and `settings["input_mode"]` in menus) to call `Platform.sample_input_pose(hand, ctrl, mode)`. Converts pinch edge-triggers in `HAND_TRACKING` mode into `trigger_click` UI actions, transforms hand positions into chest-relative `SpecSpace`, and computes 3-frame smoothed velocities and wrist roll angles.
-4. **Menu Laser vs. Gameplay Anti-Cheat:** Checks `is_ui_raycast_enabled()` (`GameFlow.current_state != ZenoEnums.AppState.ROUND_PLAY`). Hides controller laser beams (`left_menu_ray`, `right_menu_ray`) and `ZenoWorldUI._pointer_dot` throughout `ROUND_PLAY`, and keeps `arena_root` hidden outside `ROUND_INTRO / ROUND_PLAY / ROUND_OUTRO` (including while `PAUSED`).
+3. **Session Input Lock Sampling (`_update_tracked_poses`):** Uses `GameFlow.active_input_mode` inside `ROUND_INTRO / ROUND_PLAY / ROUND_OUTRO`, and `Platform.resolve_menu_input_mode()` outside active rounds so menus always accept whichever XR hardware (controllers or optical hands) is live (`SESSION_START` syncs the preference before locking). Calls `Platform.sample_input_pose(hand, ctrl, mode)` with `HAND_JOINT_FLAG_POSITION_VALID` guards, finite `"forward_world"` orientation, and pinch/trigger hysteresis, debouncing UI primary actions (`0.22 s` cooldown via `_handle_ui_primary_action`), transforms both palm/handle and `0.10 m` hand-strike positions (`ZenoGeometry.HAND_STRIKE_REACH_M`) into chest-relative `SpecSpace`, places the `ZenoHandVisual` hands (`place_from_palm()` under hand tracking, `place_from_controller()` thumb-up fist otherwise) and smooths their finger `curls` from the pose sample, and computes smoothed velocities with `0.08 s` dropout hold (`TRACKING_VELOCITY_HOLD_S`).
+4. **Menu Laser vs. Gameplay Anti-Cheat:** Checks `is_ui_raycast_enabled()` (`GameFlow.current_state != ZenoEnums.AppState.ROUND_PLAY`). Outside `ROUND_PLAY`, renders dynamically aligned `LeftMenuRay` and `RightMenuRay` beams for **both** `CONTROLLER` and `HAND_TRACKING` modes using `Platform.get_ui_pointer_ray()` (smoothed ergonomic shoulder-to-hand ray or `hand_interaction_ext` aim) and `ZenoWorldUI.peek_pointer_ray()`. Hides both rays and `ZenoWorldUI._pointer_dot` throughout `ROUND_PLAY`, and keeps `arena_root` hidden outside `ROUND_INTRO / ROUND_PLAY / ROUND_OUTRO` (including while `PAUSED`).
 5. **Round Logic, Safety & VFX (`ROUND_PLAY`):**
    - Advances `GameFlow.advance_round_timer(delta)`.
+   - Ends rounds via `_step_round_end()`: rep-based mechanics (`is_rep_based()`) end `ROUND_END_GRACE_S = 0.6 s` after `is_exercise_completed()`; timed ones (Board Smash, Orbit Flow) end only after `GameFlow.round_winding_down` (clock at `0`) AND `has_pending_interaction() == false` (last object hit or missed), with `GameFlow.WIND_DOWN_MAX_SECONDS = 4.5 s` as fallback. `ROUND_PLAY -> ROUND_OUTRO` clears the arena so the rest is UI-only.
    - Evaluates `SafetyMonitors` in order:
      - `AutoPauseMonitor`: `2.0 s` hands-in-lap (`<= 0.15 m`) or lower-zone (`y <= -0.15 m`) tracking drop -> `PauseReason.AUTO_PAUSE_LAP` (auto-enables Passthrough if supported).
      - `INPUT_LOST`: in XR, if any enabled hand reports `tracked == false` continuously for `>= 2.5 s` (`_input_lost_timer_s >= 2.5`) -> `PauseReason.INPUT_LOST`.
-     - `LeanMonitor`: `|head_local_x - seat_anchor_local_x| > 0.22 m` for `0.50 s` -> pauses with `PauseReason.LEAN_WARNING`.
+     - `LeanMonitor` (`0.28 m` / `0.75 s` in `Main`): `|head_local_x - seat_anchor_local_x| > 0.28 m` for `0.75 s` -> pauses with `PauseReason.LEAN_WARNING`.
      - `RestReminderMonitor`: `7.0–10.0 min` (default `8.0 min`) -> `PauseReason.REST_REMINDER`.
-   - Ticks `active_mechanic.update_mechanic(...)`, checks `active_mechanic.has_two_set_completion() and active_mechanic.is_exercise_completed()` to finish the round via `GameFlow.complete_active_round()`, and spawns hand motion trails (`speed >= 0.35 m/s`) plus floating `Label3D` score popups (`_spawn_hit_burst_vfx`).
+     - Manual pause: controller face buttons `A / B / X / Y` or the menu button, or the hand-tracking time-out "T" gesture (`ZenoPauseGesture`, `0.50 s` hold, forgiving thresholds, release-latched) -> `PauseReason.MANUAL`; OpenXR focus loss (`Platform.app_focus_lost`) or Android app pause -> `PauseReason.SYSTEM_MENU`. Hand-tracking resume requires pinching the `Resume Workout` button.
+   - Feeds `active_mechanic.set_strike_kinematics(...)` (palm→knuckle `0.10 m` strike points), ticks `active_mechanic.update_mechanic(...)`, checks `active_mechanic.has_two_set_completion() and active_mechanic.is_exercise_completed()` to finish the round via `GameFlow.complete_active_round()`, and spawns hand/strike-point motion trails (`speed >= 0.35 m/s`) plus floating `Label3D` score popups (`_spawn_hit_burst_vfx`).
 6. **Mascot, Spatial UI & Ray Routing:** Updates `FloatingMascotCoach` (FoV-safe anchor `<= 23°` + live procedural demos for all 11 exercises), updates `ZenoWorldUI` (world-locked inside `BodyFrame` at `hud_distance_m` and `hud_scale`), and routes UI pointer rays only when `is_ui_raycast_enabled()` is `true`.
 
 ---
@@ -63,30 +65,30 @@ When headless acceptance tests run with `godot -s res://tests/run_acceptance_tes
 
 Every exercise subclass inherits `MechanicBase` and reuses:
 - **Scoring & feedback:** `_record_hit_and_notify()`, `_record_direct_hit_and_notify()`, `_record_miss_and_notify()`, `_play_haptic()`, `_emit_safety_cue()`.
-- **Ergonomic & lifecycle helpers:** `get_effective_hit_radius()` (`+0.025 m` under `HAND_TRACKING`), `pick_hand_for_spawn()`, `_set_node_world_pos()`, `_set_node_world_rot()`, `_retire_node()`.
+- **Ergonomic & lifecycle helpers:** `get_effective_hit_radius()` (`+0.025 m` under `HAND_TRACKING`), `get_target_distance_offset_m()` / `apply_target_distance_offset()` (rebuilds/repositions targets live when resuming from Pause -> Settings), `requires_hand_tracking()` (`false` for `HorizonGazeMechanic`), `uses_hand_strike()` (`true` for `BoardSmashMechanic`), `get_hand_pose_override()` (`HAND_POSE_NONE/FIST/CUP`; Board Smash = fist, Wide Split = cup/fist), `set_strike_kinematics()`, `pick_hand_for_spawn()`, `_set_node_world_pos()`, `_set_node_world_rot()`, `_retire_node()`.
 - **Shared procedural visuals & VFX (`SHADOW_CASTING_SETTING_OFF`):** `create_glow_orb()`, `create_target_box()`, `create_glow_ring()`, `create_lantern_prop()`, `create_dial_prop()`, `create_aim_beam()`, `spawn_hit_vfx()`, `spawn_prime_vfx()`, and `spawn_celebration_vfx()`.
 
 ### 11-Exercise Inheritance Hierarchy
 - **Timed Rhythm-Flow Exercises (`7` direct `MechanicBase` subclasses, `30.0 s` / `45.0 s`):**
-  - `BoardSmashMechanic` (`board_smash/board_smash.gd`) — Seated punches (`front` / `hook` / `uppercut`) shattering `KarateBoardProp`.
-  - `WideSplitMechanic` (`wide_split/wide_split.gd`) — Chest prime + `20°` scapular split shattering twin `KarateBoardProp`.
-  - `SkyReachMechanic` (`sky_reach/sky_reach.gd`) — Diagonal upward reach (`<= 45°` gaze elevation) catching mint/gold lanterns.
-  - `OrbitFlowMechanic` (`orbit_flow/orbit_flow.gd`) — XY-plane shoulder circles with signed-angle anti-cheat & cadence band.
+  - `BoardSmashMechanic` (`board_smash/board_smash.gd`) — Seated bare-hand karate board breaking (`front`, `hook`, `uppercut`) with a swept `0.10 m` palm→knuckle strike segment shattering plain `KarateBoardProp` boards (no batons, no arrows).
+  - `WideSplitMechanic` (`wide_split/wide_split.gd`) — `0.45 s` chi gather at `ChiOrbProp` (`mechanics/chi_orb_prop.gd`, `orb_of_chi.glb`, particles when full) + `20°` scapular split shattering twin plain-wood `KarateBoardProp`; drives cup/fist hand poses via `get_hand_pose_override()`.
+  - `SkyReachMechanic` (`sky_reach/sky_reach.gd`) — Lift & Release Sky Lantern (chest-low scoop -> diagonal lift `<= 45°` gaze -> `0.40 s` overhead sky ring hold).
+  - `OrbitFlowMechanic` (`orbit_flow/orbit_flow.gd`) — Tilted `25°` Zen table plane mirrored shoulder circles with on-ring sparks, 12-bead progress ring, signed-angle anti-cheat & cadence band.
   - `WristTwistMechanic` (`wrist_twist/wrist_twist.gd`) — Steady forearm + wrist roll dials (`±target_deg`).
   - `TorsoTwistMechanic` (`torso_twist/torso_twist.gd`, **Level B**) — Chest guard + head-torso yaw sync toward side `KarateBoardProp`.
-  - `HorizonGazeMechanic` (`horizon_gaze/horizon_gaze.gd`, **Level B**) — Slow horizontal neck scan (`<= 60°/s`, `1.0 s` dwell).
-- **Two-Set Mechanical Tension Exercises (`4` subclasses extending `TwoSetTensionMechanic` (`2 × 12` reps, `1.6 s` transition, `0.12 m` base tolerance, `>= 0.65` quality bonus)):**
-  - `DirectionalTwoSetMechanic` (polyline Catmull-Rom `MechanicalTensionGuide` with `1.0 s / 0.6 s / 2.0 s` tempo bead + prime-then-hit):
-    - `ShoulderPressMechanic` (`shoulder_press/shoulder_press.gd`) — Vertical overhead `Box` press (`Set 1: Upward`, `Set 2: Downward`).
-    - `BicepCurlMechanic` (`bicep_curl/bicep_curl.gd`) — Curved `Orb` curl arc (`Set 1: Flexion`, `Set 2: Extension`).
+  - `HorizonGazeMechanic` (`horizon_gaze/horizon_gaze.gd`, **Level B**) — Hands-free 6DoF head-gaze scan (`<= 60°/s` smoothed, `9.5°` tol, `1.0 s` dwell) with reticle + 12-tick lantern progress ring.
+- **Two-Set Mechanical Tension Exercises (`4` subclasses extending `TwoSetTensionMechanic` (`2 × 10` single / `2 × 6` Quick Break reps via `get_reps_per_set()`, `1.6 s` transition, `0.12 m` base tolerance, `>= 0.65` quality bonus)):**
+  - `DirectionalTwoSetMechanic` (polyline Catmull-Rom `MechanicalTensionGuide` with `1.0 s / 0.6 s / 2.0 s` tempo bead + anti-spam full-range rep state machine: arm at `progress <= 0.15`, score at `>= 0.88` after `>= 0.45 s` in-corridor travel):
+    - `ShoulderPressMechanic` (`shoulder_press/shoulder_press.gd`) — Vertical overhead press to a `Furin.glb` fūrin end target (`ZenPropTarget`, `mechanics/zen_prop_target.gd`, accent tinted Mint/Amber) (`Set 1: Upward`, `Set 2: Downward`).
+    - `BicepCurlMechanic` (`bicep_curl/bicep_curl.gd`) — Curved curl arc to a `Chawan.glb` tea-bowl end target (`ZenPropTarget`) (`Set 1: Flexion`, `Set 2: Extension`).
     - `LateralRaiseMechanic` (`lateral_raise/lateral_raise.gd`) — Quarter-sine lateral `Box` raise (`Set 1: Raising`, `Set 2: Lowering`).
-  - `ArmCirclesMechanic` (`arm_circles/arm_circles.gd`) — Side-plane (`"yz"`) circular `MechanicalTensionGuide` + 4 checkpoint orbs + signed-direction validation (`Set 1: Clockwise`, `Set 2: Counterclockwise`).
+  - `ArmCirclesMechanic` (`arm_circles/arm_circles.gd`) — Side-plane (`"yz"`) circular `MechanicalTensionGuide` + 4 on-ring checkpoint orbs + signed-direction validation + `>= 70%` sweep / `>= 1.2 s` per circle anti-spam (`Set 1: Forward`, `Set 2: Backward`).
 
 ---
 
 ## 4. `KarateBoardProp` Fracture Pipeline (`godot/mechanics/karate_board_prop.gd`)
 
-1. `setup_board(accent_color)`: Instantiates `res://assets/KarateBoard.glb` (with `GLTFDocument` buffer fallback via `_load_raw_glb`), disables shadow casting, locates `Board_Intact`, `Board_Half_Left`, `Board_Half_Right`, `Splinter_1..6`, and `AnimationPlayer`, and attaches glowing `AccentTop` / `AccentBottom` cue strips (`Mint` left, `Amber` right).
+1. `setup_board(accent_color, slash_dir)`: Instantiates `res://assets/KarateBoard.glb` (with `GLTFDocument` buffer fallback via `_load_raw_glb`), disables shadow casting, tints board/fracture surfaces full-color (`Mint` left / `Amber` right, deduplicated per board and cleared in `NOTIFICATION_PREDELETE`), locates `Board_Intact`, `Board_Half_Left`, `Board_Half_Right`, `Splinter_1..6`, and `AnimationPlayer`, and attaches 4-edge glowing rim strips; an unshaded ivory `ChevronIndicator` is only built when `slash_dir != "none"` (Board Smash always passes `"none"`).
 2. `set_intact_state()`: Displays `Board_Intact` and hides fracture halves and splinters.
 3. `trigger_break()`: Hides `Board_Intact`, reveals halves & splinters, plays the non-looping `Break` animation (`0.60 s`), and frees the node cleanly after `0.65 s` via `SceneTreeTween`. Used by `BoardSmashMechanic`, `WideSplitMechanic`, and `TorsoTwistMechanic`.
 
@@ -95,13 +97,13 @@ Every exercise subclass inherits `MechanicBase` and reuses:
 ## 5. `DojoPanel3D` & `ZenoWorldUI` Spatial UI Pipeline (`godot/ui/`)
 
 - **`DojoPanel3D` (`dojo_panel_3d.gd`):** Binds a transparent `SubViewport` onto an unshaded `QuadMesh` (`cull_mode = CULL_DISABLED`, shadow casting OFF). `intersect_ray(origin, dir)` transforms the ray into panel local space (`global_transform.affine_inverse()`, valid hit distance `0.05 < t <= 6.0 m`), maps `[-w/2, +w/2] × [-h/2, +h/2]` onto `viewport_px`, and pushes synthetic `InputEventMouseMotion` / `InputEventMouseButton` events directly into `SubViewport.push_input()`.
-- **`ZenoWorldUI` (`world_ui.gd`):** Builds the 11-screen *Dark-Sage Glassmorphism* flow (`UI.pdf`) inside `BodyFrame` at `hud_distance_m` and `hud_scale`. Automatically switches `Exercise Library` to a compact 4-column grid when displaying `> 8` items (fitting all 11 cards cleanly), renders the optional dumbbell guidance card on `Exercise Preview` (`Shoulder Press`, `Bicep Curl`, `Arm Circles`), displays live `Set X / 2` rep text in the compact round HUD, and offers `Switch Input Mode & Resume` when paused due to `INPUT_LOST`.
+- **`ZenoWorldUI` (`world_ui.gd` + `core/i18n.gd`):** Builds the 11-screen *Dark-Sage Glassmorphism* flow (`UI.pdf`) inside `BodyFrame` at `hud_distance_m` and `hud_scale`, localized in English (`"en"`) and Bahasa Indonesia (`"id"`) via `ZenoI18n` with live rebuild on language switch (`Welcome` and `Settings -> Language & HUD`). Automatically switches `Exercise Library` to a compact 4-column grid when displaying `> 8` items (fitting all 11 cards cleanly), renders the optional dumbbell guidance card on `Exercise Preview` (`Shoulder Press`, `Bicep Curl`, `Arm Circles`), displays live `Set X / 2` rep text in the compact round HUD, and offers `Switch Input Mode & Resume` when paused due to `INPUT_LOST`.
 
 ---
 
 ## 6. Adding a New Curated Exercise Cleanly
 
-1. Add the enum ID and user-facing strings (`title`, `tagline`, `area`, `cue`, `preview_steps`, `category`, `safety_level`, plus `get_exercise_dumbbell_note()` if applicable) in [`godot/core/enums.gd`](../../../godot/core/enums.gd). Do NOT expose internal debug IDs like `M01..M10` in UI strings.
+1. Add the enum ID and localized EN/ID user-facing strings via `ZenoI18n.pick(...)` (`title`, `tagline`, `area`, `cue`, `preview_steps`, `category`, `safety_level`, plus `get_exercise_dumbbell_note()` if applicable) in [`godot/core/enums.gd`](../../../godot/core/enums.gd). Keep Indonesian strings concise so cards never overflow `DojoPanel3D` (`I18N-ID-RESIZE`), and do NOT expose internal debug IDs like `M01..M10` in UI strings.
 2. Place pure math + anti-cheat helpers in [`godot/core/mechanics_math.gd`](../../../godot/core/mechanics_math.gd) (or extend `TwoSetTensionMechanic` / `DirectionalTwoSetMechanic` + `MechanicalTensionGuide` for two-set exercises).
 3. Register the ID in `SessionDraw.get_all_exercises()` ([`godot/core/session_draw.gd`](../../../godot/core/session_draw.gd)) and map it in `Main._instantiate_exercise()` ([`godot/main.gd`](../../../godot/main.gd)).
 4. Implement the `MechanicBase` subclass under `godot/mechanics/<name>/` and add a matching procedural demo pose branch in `FloatingMascotCoach._animate_joints()` ([`godot/mascot/floating_mascot_coach.gd`](../../../godot/mascot/floating_mascot_coach.gd)).

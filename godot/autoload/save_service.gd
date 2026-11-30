@@ -111,6 +111,7 @@ func save_settings(settings_dict: Dictionary) -> bool:
 
 func load_settings() -> Dictionary:
 	var defaults := {
+		"language": ZenoI18n.LANG_EN,
 		"difficulty": ZenoEnums.DifficultyTier.STANDARD,
 		"hand_mode": ZenoEnums.HandMode.BOTH_HANDS,
 		"input_mode": ZenoEnums.InputMode.CONTROLLER,
@@ -119,7 +120,9 @@ func load_settings() -> Dictionary:
 		"audio_volume": 0.8,
 		"rest_reminder_minutes": 8.0,
 		"hud_distance_m": 1.65,
-		"hud_scale": 1.0
+		"hud_scale": 1.0,
+		"target_distance_offset_m": 0.0,
+		"display_refresh_hz": 72
 	}
 	var path := get_settings_path()
 	if not FileAccess.file_exists(path):
@@ -133,6 +136,8 @@ func load_settings() -> Dictionary:
 		for k in parsed.keys():
 			if defaults.has(k):
 				defaults[k] = parsed[k]
+	defaults["language"] = ZenoI18n.normalize_language(String(defaults.get("language", ZenoI18n.LANG_EN)))
+	defaults["display_refresh_hz"] = 90 if int(defaults.get("display_refresh_hz", 72)) >= 85 else 72
 	return defaults
 
 func load_personal_best() -> Dictionary:

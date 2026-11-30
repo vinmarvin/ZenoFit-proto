@@ -39,26 +39,43 @@ func get_step_index() -> int:
 func get_step_title() -> String:
 	match current_step:
 		ZenoEnums.CalibrationStep.SEAT_ANCHOR:
-			return "Seated Posture"
+			return ZenoI18n.pick("Seated Posture", "Postur Duduk")
 		ZenoEnums.CalibrationStep.COMFORT_REACH:
-			return "Comfortable Reach (Left)" if not _reach_left_captured else "Comfortable Reach (Right)"
+			if not _reach_left_captured:
+				return ZenoI18n.pick("Comfortable Reach (Left)", "Jangkauan Nyaman (Kiri)")
+			return ZenoI18n.pick("Comfortable Reach (Right)", "Jangkauan Nyaman (Kanan)")
 		ZenoEnums.CalibrationStep.LAP_ZONE:
-			return "Rest & Lap Zone"
+			return ZenoI18n.pick("Rest & Lap Zone", "Posisi Istirahat & Pangkuan")
 		_:
-			return "Calibration Ready"
+			return ZenoI18n.pick("Calibration Ready", "Kalibrasi Siap")
 
 func get_step_instruction() -> String:
 	match current_step:
 		ZenoEnums.CalibrationStep.SEAT_ANCHOR:
-			return "Sit naturally upright and look straight ahead, then confirm your seated height."
+			return ZenoI18n.pick(
+				"Sit naturally upright and look straight ahead, then confirm your seated height.",
+				"Duduk tegak alami dan lihat lurus ke depan, lalu konfirmasi tinggi dudukmu."
+			)
 		ZenoEnums.CalibrationStep.COMFORT_REACH:
 			if not _reach_left_captured:
-				return "Extend your LEFT arm comfortably forward without straining, then confirm (or Skip for Right-Only)."
-			return "Extend your RIGHT arm comfortably forward without straining, then confirm (or Skip for Left-Only)."
+				return ZenoI18n.pick(
+					"Extend your LEFT arm comfortably forward without straining, then confirm (or Skip for Right-Only).",
+					"Julurkan tangan KIRI ke depan senyamannya tanpa memaksa, lalu konfirmasi (atau Lewati untuk Tangan Kanan saja)."
+				)
+			return ZenoI18n.pick(
+				"Extend your RIGHT arm comfortably forward without straining, then confirm (or Skip for Left-Only).",
+				"Julurkan tangan KANAN ke depan senyamannya tanpa memaksa, lalu konfirmasi (atau Lewati untuk Tangan Kiri saja)."
+			)
 		ZenoEnums.CalibrationStep.LAP_ZONE:
-			return "Rest both hands naturally in your lap and confirm. This enables gentle hands-down Auto-Pause."
+			return ZenoI18n.pick(
+				"Rest both hands naturally in your lap and confirm. This enables gentle hands-down Auto-Pause.",
+				"Istirahatkan kedua tangan di pangkuan lalu konfirmasi untuk mengaktifkan Jeda Otomatis."
+			)
 		_:
-			return "Your comfort reach envelope is ready."
+			return ZenoI18n.pick(
+				"Your comfort reach envelope is ready.",
+				"Batas jangkauan nyamanmu sudah siap."
+			)
 
 func confirm_current_step(
 	head_pos_spec: Vector3,

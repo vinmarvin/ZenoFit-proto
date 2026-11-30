@@ -42,6 +42,21 @@ static func board_smash_is_valid_strike(
 static func board_smash_is_solid_hit(hand_speed_mps: float, v_solid_mps: float = 0.45) -> bool:
 	return hand_speed_mps >= v_solid_mps - 1e-6
 
+static func board_smash_slash_alignment_ok(swing_delta_spec: Vector3, pattern: String, hand: int) -> bool:
+	if swing_delta_spec.length() < 0.012:
+		return false
+	var dir := swing_delta_spec.normalized()
+	match pattern:
+		"uppercut", "up":
+			return dir.y >= 0.25
+		"hook":
+			var inward_sign := 1.0 if hand == ZenoEnums.Hand.LEFT else -1.0
+			return dir.x * inward_sign >= 0.25 or dir.z >= 0.35
+		"down", "front":
+			return dir.y <= 0.35 or dir.z >= 0.25
+		_:
+			return true
+
 # ==============================================================================
 # 2. Wide Split (Chest Opener & Upper Back — Scapular Plane Twin Boards)
 # ==============================================================================
@@ -93,6 +108,79 @@ static func wide_split_evaluate(
 		"span_m": span
 	}
 
+static func wide_split_step_charge(
+	left_local: Vector3,
+	right_local: Vector3,
+	current_hold_s: float,
+	currently_primed: bool,
+	dt: float,
+	chest_prime_gap_m: float = 0.30,
+	required_hold_s: float = 0.45,
+	split_target_span_m: float = 0.72,
+	target_y_m: float = 0.06,
+	height_tol_m: float = 0.28,
+	hand_mode: int = ZenoEnums.HandMode.BOTH_HANDS,
+	gather_centre: Vector3 = Vector3.ZERO,
+	gather_radius_m: float = -1.0
+) -> Dictionary:
+	# Optional chi-orb gate: when gather_radius_m > 0 the charging hand(s) must actually be AT the
+	# orb (hand midpoint, or the single active hand, within gather_radius_m of gather_centre).
+	var in_center := false
+	var split_ok := false
+	var span_m := 0.0
+
+	if hand_mode == ZenoEnums.HandMode.LEFT_ONLY:
+		var h_ok := absf(left_local.y - target_y_m) <= height_tol_m + 1e-5
+		var d_ok := left_local.z >= 0.15
+		in_center = absf(left_local.x) <= chest_prime_gap_m * 0.65 and d_ok and h_ok
+		span_m = absf(left_local.x) * 2.0
+		split_ok = d_ok and h_ok and left_local.x <= -(split_target_span_m * 0.5)
+	elif hand_mode == ZenoEnums.HandMode.RIGHT_ONLY:
+		var h_ok := absf(right_local.y - target_y_m) <= height_tol_m + 1e-5
+		var d_ok := right_local.z >= 0.15
+		in_center = absf(right_local.x) <= chest_prime_gap_m * 0.65 and d_ok and h_ok
+		span_m = absf(right_local.x) * 2.0
+		split_ok = d_ok and h_ok and right_local.x >= (split_target_span_m * 0.5)
+	else:
+		var h_ok := absf(left_local.y - target_y_m) <= height_tol_m + 1e-5 and absf(right_local.y - target_y_m) <= height_tol_m + 1e-5
+		var d_ok := left_local.z >= 0.15 and right_local.z >= 0.15
+		span_m = absf(right_local.x - left_local.x)
+		var mid_x := (left_local.x + right_local.x) * 0.5
+		in_center = span_m <= chest_prime_gap_m + 1e-5 and absf(mid_x) <= 0.22 and d_ok and h_ok
+		split_ok = d_ok and h_ok and span_m >= split_target_span_m - 1e-5 and left_local.x < -0.18 and right_local.x > 0.18
+
+	if gather_radius_m > 0.0 and in_center:
+		var gather_pt := (left_local + right_local) * 0.5
+		if hand_mode == ZenoEnums.HandMode.LEFT_ONLY:
+			gather_pt = left_local
+		elif hand_mode == ZenoEnums.HandMode.RIGHT_ONLY:
+			gather_pt = right_local
+		in_center = gather_pt.distance_to(gather_centre) <= gather_radius_m + 1e-5
+
+	var hold_s := current_hold_s
+	var primed := currently_primed
+	var safe_dt := maxf(0.0, dt)
+	if not primed:
+		if in_center:
+			hold_s = minf(required_hold_s, hold_s + safe_dt)
+		else:
+			hold_s = maxf(0.0, hold_s - safe_dt * 2.0)
+		if hold_s >= required_hold_s - 1e-5:
+			primed = true
+	else:
+		hold_s = required_hold_s
+
+	var charge_ratio := clampf(hold_s / maxf(0.01, required_hold_s), 0.0, 1.0)
+	var split_complete := primed and split_ok
+	return {
+		"hold_s": hold_s,
+		"charge_ratio": charge_ratio,
+		"in_center": in_center,
+		"primed": primed,
+		"split_complete": split_complete,
+		"span_m": span_m
+	}
+
 # ==============================================================================
 # 3. Sky Reach (Diagonal Overhead Reach <= 45 deg Gaze Elevation)
 # ==============================================================================
@@ -128,6 +216,42 @@ static func sky_reach_placement(
 		"r": r,
 		"phi_deg": phi_deg,
 		"gaze_elevation_deg": gaze_deg
+	}
+
+static func sky_reach_evaluate_lift_release(
+	hand_local: Vector3,
+	pickup_pos: Vector3,
+	release_pos: Vector3,
+	is_carrying: bool,
+	current_hold_s: float,
+	dt: float,
+	pickup_radius_m: float = 0.13,
+	release_radius_m: float = 0.14,
+	required_hold_s: float = 0.40
+) -> Dictionary:
+	if not is_carrying:
+		var picked := hand_local.distance_to(pickup_pos) <= pickup_radius_m + 1e-5
+		return {
+			"carrying": picked,
+			"just_picked_up": picked,
+			"in_release_zone": false,
+			"hold_s": 0.0,
+			"hold_ratio": 0.0,
+			"released": false
+		}
+
+	var in_release := hand_local.distance_to(release_pos) <= release_radius_m + 1e-5
+	var safe_dt := maxf(0.0, dt)
+	var hold_s := minf(required_hold_s, current_hold_s + safe_dt) if in_release else maxf(0.0, current_hold_s - safe_dt * 1.5)
+	var hold_ratio := clampf(hold_s / maxf(0.01, required_hold_s), 0.0, 1.0)
+	var released := hold_s >= required_hold_s - 1e-5
+	return {
+		"carrying": true,
+		"just_picked_up": false,
+		"in_release_zone": in_release,
+		"hold_s": hold_s,
+		"hold_ratio": hold_ratio,
+		"released": released
 	}
 
 # ==============================================================================
@@ -182,7 +306,12 @@ static func wrist_twist_evaluate(
 	var dist := hand_local.distance_to(anchor_local)
 	var in_zone := dist <= anchor_radius_m + 1e-5
 	var err_deg := absf(wrapf(roll_deg - target_deg, -180.0, 180.0))
-	var angle_reached := in_zone and err_deg <= tol_deg + 1e-5
+	# Reaching or comfortably passing the marker counts (real wrists overshoot a little);
+	# rolling the wrong way or far beyond (> 40 deg past) does not.
+	var target_sign := 1.0 if target_deg >= 0.0 else -1.0
+	var progress_deg := wrapf(roll_deg, -180.0, 180.0) * target_sign
+	var angle_reached := in_zone and progress_deg >= absf(target_deg) - tol_deg - 1e-5 \
+		and progress_deg <= absf(target_deg) + 40.0 + 1e-5
 	return {
 		"in_zone": in_zone,
 		"angle_reached": angle_reached,
@@ -279,4 +408,28 @@ static func horizon_gaze_step(
 		"show_slower_cue": show_slower_cue,
 		"on_target": on_target,
 		"scan_complete": scan_complete
+	}
+
+static func horizon_gaze_target_angles(
+	head_local_spec: Vector3,
+	head_fwd_local_spec: Vector3,
+	target_pos_spec: Vector3
+) -> Dictionary:
+	var to_target := target_pos_spec - head_local_spec
+	var head_yaw_deg := rad_to_deg(atan2(head_fwd_local_spec.x, head_fwd_local_spec.z))
+	var target_yaw_deg := rad_to_deg(atan2(to_target.x, to_target.z))
+	var signed_yaw_err_deg := wrapf(target_yaw_deg - head_yaw_deg, -180.0, 180.0)
+	var yaw_err_deg := absf(signed_yaw_err_deg)
+	var horiz_len := maxf(0.001, Vector2(head_fwd_local_spec.x, head_fwd_local_spec.z).length())
+	var head_pitch_deg := rad_to_deg(atan2(head_fwd_local_spec.y, horiz_len))
+	var angle_3d_deg := yaw_err_deg
+	if head_fwd_local_spec.length_squared() > 1e-6 and to_target.length_squared() > 1e-6:
+		angle_3d_deg = rad_to_deg(head_fwd_local_spec.normalized().angle_to(to_target.normalized()))
+	return {
+		"head_yaw_deg": head_yaw_deg,
+		"target_yaw_deg": target_yaw_deg,
+		"signed_yaw_err_deg": signed_yaw_err_deg,
+		"yaw_err_deg": yaw_err_deg,
+		"head_pitch_deg": head_pitch_deg,
+		"angle_3d_deg": angle_3d_deg
 	}

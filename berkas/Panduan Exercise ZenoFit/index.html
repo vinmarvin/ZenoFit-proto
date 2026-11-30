@@ -1,0 +1,671 @@
+<title>Panduan Exercise ZenoFit</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600&family=JetBrains+Mono:wght@500&display=swap">
+<style>
+/* Layout: one reading column; each exercise is a two-pane sheet (in-game left, real-world reference right), grouped by the game's three categories. */
+:root {
+  --bg: #f3f6f2;
+  --surface: #ffffff;
+  --sunk: #e8eee7;
+  --fg: #1d2a24;
+  --muted: #56665d;
+  --line: #d3ddd4;
+  --sage: #3f7a62;
+  --mint: #2f9e84;
+  --amber: #c27a1e;
+  --coral: #c2553f;
+  --sky: #3d78b8;
+  --font-display: "Outfit", "Segoe UI", system-ui, sans-serif;
+  --font-body: "Plus Jakarta Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #121a16; --surface: #19241f; --sunk: #213029; --fg: #e3ece6; --muted: #9db0a5; --line: #2e4038;
+    --sage: #7fc2a2; --mint: #5cd0b2; --amber: #e9a54d; --coral: #ec8a74; --sky: #86b5ea; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #121a16; --surface: #19241f; --sunk: #213029; --fg: #e3ece6; --muted: #9db0a5; --line: #2e4038;
+  --sage: #7fc2a2; --mint: #5cd0b2; --amber: #e9a54d; --coral: #ec8a74; --sky: #86b5ea; color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { background: var(--bg); color: var(--fg); font-family: var(--font-body); font-size: 15.5px; line-height: 1.6; }
+.wrap { max-width: 1080px; margin: 0 auto; padding-block: 40px 72px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); display: grid; gap: 48px; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; margin: 0; line-height: 1.15; }
+h1 { font-size: clamp(2rem, 5vw, 3rem); font-weight: 700; letter-spacing: -0.01em; }
+h2 { font-size: 1.6rem; font-weight: 600; }
+h3 { font-size: 1.35rem; font-weight: 600; }
+p { margin: 0; }
+a { color: var(--sage); text-underline-offset: 3px; }
+a:focus-visible, .chip:focus-visible { outline: 2px solid var(--sage); outline-offset: 2px; border-radius: 4px; }
+.eyebrow { font-family: var(--font-mono); font-size: 0.74rem; letter-spacing: 0.09em; text-transform: uppercase; color: var(--muted); }
+
+/* Header */
+header { display: grid; gap: 18px; }
+.lede { max-width: 68ch; font-size: 1.06rem; color: var(--fg); }
+.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+.fact { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; display: grid; gap: 4px; min-width: 0; }
+.fact b { font-family: var(--font-display); font-weight: 600; font-size: 1.02rem; }
+.fact span { color: var(--muted); font-size: 0.92rem; }
+.note { border-left: 3px solid var(--amber); padding: 10px 14px; background: var(--sunk); border-radius: 0 8px 8px 0; font-size: 0.93rem; color: var(--muted); max-width: 80ch; }
+
+/* Index */
+nav.index { display: grid; gap: 10px; }
+.index-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.index-row .eyebrow { min-width: 92px; }
+.chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--fg); text-decoration: none; font-size: 0.9rem; }
+.chip:hover { border-color: var(--sage); }
+.chip .n { font-family: var(--font-mono); font-size: 0.75rem; color: var(--muted); }
+
+/* Category */
+.cat { display: grid; gap: 22px; }
+.cat-head { display: grid; gap: 6px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.cat-head p { color: var(--muted); max-width: 75ch; }
+
+/* Exercise sheet */
+.ex { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; scroll-margin-top: 16px; }
+.ex-top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 16px; padding: 20px 22px 14px; border-bottom: 1px solid var(--line); }
+.ex-top .id { font-family: var(--font-mono); font-size: 0.8rem; color: var(--muted); }
+.ex-top .tag { font-size: 0.86rem; color: var(--muted); }
+.badges { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
+.badge { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.03em; padding: 3px 8px; border-radius: 6px; background: var(--sunk); color: var(--muted); white-space: nowrap; }
+.badge.lvb { color: var(--coral); }
+.ex-body { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); }
+.pane { padding: 18px 22px 22px; display: grid; gap: 14px; align-content: start; min-width: 0; }
+.pane + .pane { border-left: 1px solid var(--line); background: color-mix(in srgb, var(--sunk) 45%, var(--surface)); }
+.pane h4 { margin: 0; font-family: var(--font-mono); font-size: 0.74rem; letter-spacing: 0.09em; text-transform: uppercase; color: var(--muted); font-weight: 500; }
+.block { display: grid; gap: 6px; }
+.targets { display: flex; flex-wrap: wrap; gap: 6px; }
+.target { font-size: 0.86rem; padding: 3px 10px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--sage) 45%, transparent); color: var(--sage); }
+ol.steps { margin: 0; padding-left: 1.3em; display: grid; gap: 5px; }
+ol.steps li::marker { font-family: var(--font-mono); color: var(--muted); font-size: 0.85em; }
+ul.rules { margin: 0; padding-left: 1.1em; display: grid; gap: 4px; font-size: 0.93rem; color: var(--muted); }
+.num { font-family: var(--font-mono); font-size: 0.88em; font-variant-numeric: tabular-nums; color: var(--fg); }
+.mint { color: var(--mint); font-weight: 600; }
+.amber { color: var(--amber); font-weight: 600; }
+
+figure { margin: 0; display: grid; gap: 6px; }
+.imgbox { background: #ffffff; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; display: flex; justify-content: center; align-items: center; gap: 4px; padding: 6px; }
+.imgbox img { display: block; max-height: 250px; width: auto; max-width: 100%; object-fit: contain; }
+.imgbox.pair img { max-width: 49%; }
+.imgbox.photo { padding: 0; }
+.imgbox.photo img { max-height: 280px; width: 100%; object-fit: cover; }
+.diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 8px; color: var(--fg); }
+.diagram svg { display: block; width: 100%; height: auto; max-height: 240px; }
+figcaption { font-size: 0.78rem; color: var(--muted); line-height: 1.45; }
+.videos { display: grid; gap: 6px; }
+.video { display: flex; gap: 10px; align-items: flex-start; text-decoration: none; color: var(--fg); padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.video:hover { border-color: var(--sage); }
+.video .play { flex: none; width: 22px; height: 22px; border-radius: 50%; background: var(--coral); display: grid; place-items: center; margin-top: 1px; }
+.video .play::after { content: ""; border-left: 7px solid var(--surface); border-top: 4.5px solid transparent; border-bottom: 4.5px solid transparent; margin-left: 2px; }
+.video span { font-size: 0.9rem; line-height: 1.4; min-width: 0; overflow-wrap: anywhere; }
+.video small { display: block; color: var(--muted); font-size: 0.78rem; }
+
+/* Two-set explainer */
+.explainer { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+.explainer div { background: var(--sunk); border-radius: 10px; padding: 14px 16px; display: grid; gap: 4px; min-width: 0; }
+.explainer b { font-family: var(--font-display); font-weight: 600; }
+.explainer span { font-size: 0.92rem; color: var(--muted); }
+
+/* Credits */
+footer { display: grid; gap: 12px; font-size: 0.88rem; color: var(--muted); border-top: 1px solid var(--line); padding-top: 20px; }
+footer ul { margin: 0; padding-left: 1.1em; display: grid; gap: 4px; }
+
+@media (max-width: 760px) {
+  .ex-body { grid-template-columns: minmax(0, 1fr); }
+  .pane + .pane { border-left: 0; border-top: 1px solid var(--line); }
+  .badges { margin-left: 0; }
+  .index-row .eyebrow { min-width: 100%; }
+}
+@media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
+</style>
+
+<div class="wrap">
+
+<header>
+  <span class="eyebrow">ZenoFit v1.0 · Godot 4.7 OpenXR · PICO 4 Ultra &amp; Quest</span>
+  <h1>Panduan Exercise ZenoFit</h1>
+  <p class="lede">ZenoFit adalah game VR <em>active break</em> yang dimainkan sambil duduk. Sasarannya orang yang terlalu lama di depan layar dan malas bergerak: pekerja meja, mahasiswa, gamer, dan anak rumahan yang enggan ke gym. Halaman ini menjelaskan 11 exercise yang benar-benar ada di build saat ini: apa yang dikerjakan pemain di dalam game, bagian tubuh mana yang digerakkan, dan seperti apa gerakan itu kalau dilakukan sebagai latihan biasa tanpa VR.</p>
+  <div class="facts">
+    <div class="fact"><b>100% duduk, tubuh bagian atas</b><span>Tidak ada gerakan kaki atau berdiri. Efek sampingnya, game tetap bisa dimainkan pengguna kursi roda.</span></div>
+    <div class="fact"><b>Dua mode sesi</b><span>Quick Break: 5 ronde × <span class="num">30 s</span>, minimal satu dari tiap kategori. Single exercise: <span class="num">45 s</span> atau 2 set × 12 rep.</span></div>
+    <div class="fact"><b>Tiga tingkat kesulitan</b><span>Gentle, Standard, Active. Mengubah jangkauan target, ukuran target, tempo, dan sudut putar.</span></div>
+    <div class="fact"><b>Dikalibrasi ke tubuh pemain</b><span>Kalibrasi 3 langkah mengukur jangkauan lengan dan bahu, jadi posisi target menyesuaikan ukuran tubuh.</span></div>
+  </div>
+  <p class="note">Angka di halaman ini diambil dari kode game (<code>godot/mechanics/</code> dan <code>godot/core/mechanics_math.gd</code>) untuk tingkat Standard. Halaman ini menjelaskan cara game bekerja, bukan anjuran medis. Gambar dan video di kolom kanan adalah referensi eksternal untuk menunjukkan bentuk latihan aslinya.</p>
+</header>
+
+<nav class="index" aria-label="Daftar exercise">
+  <div class="index-row"><span class="eyebrow">Active</span>
+    <a class="chip" href="#board-smash"><span class="n">01</span>Board Smash</a>
+    <a class="chip" href="#wide-split"><span class="n">02</span>Wide Split</a>
+    <a class="chip" href="#shoulder-press"><span class="n">08</span>Shoulder Press</a>
+    <a class="chip" href="#bicep-curl"><span class="n">09</span>Bicep Curl</a>
+    <a class="chip" href="#lateral-raise"><span class="n">11</span>Lateral Raise</a>
+  </div>
+  <div class="index-row"><span class="eyebrow">Mobility</span>
+    <a class="chip" href="#sky-reach"><span class="n">03</span>Sky Reach</a>
+    <a class="chip" href="#orbit-flow"><span class="n">04</span>Orbit Flow</a>
+    <a class="chip" href="#wrist-twist"><span class="n">05</span>Wrist Twist</a>
+    <a class="chip" href="#arm-circles"><span class="n">10</span>Arm Circles</a>
+  </div>
+  <div class="index-row"><span class="eyebrow">Posture</span>
+    <a class="chip" href="#torso-twist"><span class="n">06</span>Torso Twist</a>
+    <a class="chip" href="#horizon-gaze"><span class="n">07</span>Horizon Gaze</a>
+  </div>
+</nav>
+
+<!-- ============================ ACTIVE ============================ -->
+<section class="cat" aria-labelledby="cat-active">
+  <div class="cat-head">
+    <span class="eyebrow">Kategori 1 dari 3</span>
+    <h2 id="cat-active">Active</h2>
+    <p>Gerakan yang membuat lengan, bahu, dan dada bekerja paling keras. Board Smash dan Wide Split berbasis waktu. Shoulder Press, Bicep Curl, dan Lateral Raise memakai sistem dua set yang dijelaskan di bawah.</p>
+  </div>
+
+  <div class="explainer">
+    <div><b>Sistem dua set</b><span>Set 1 dan Set 2 masing-masing <span class="num">12</span> rep, dengan jeda tenang <span class="num">1,6 s</span>. Set 2 membalik arah gerakan, misalnya Set 1 menilai gerakan naik, Set 2 menilai gerakan turun.</span></div>
+    <div><b>Jalur cahaya (tension path)</b><span>Garis tipis bercahaya menunjukkan jalur gerakan. Toleransinya <span class="num">12 cm</span>. Manik di jalur memberi tempo: angkat <span class="num">1 s</span>, tahan, turun pelan <span class="num">2 s</span>.</span></div>
+    <div><b>Anti-spam</b><span>Rep hanya dihitung jika tangan mulai dari cincin awal, menempuh jalur penuh sampai target dalam minimal <span class="num">0,45 s</span>, dan sebagian besar waktunya tetap di jalur. Goyang kecil di tengah jalur tidak dihitung.</span></div>
+  </div>
+
+  <!-- 01 Board Smash -->
+  <article class="ex" id="board-smash">
+    <div class="ex-top">
+      <span class="id">01</span><h3>Board Smash</h3><span class="tag">Patahkan papan kayu dengan tanganmu</span>
+      <div class="badges"><span class="badge">Active</span><span class="badge">Level A</span><span class="badge">Waktu 30 / 45 s</span></div>
+    </div>
+    <div class="ex-body">
+      <div class="pane">
+        <div class="block"><h4>Tujuan</h4><p>Membuat pemain mengayunkan lengan dari bahu dengan cepat dan bertenaga, seperti latihan meninju, tanpa perlu berdiri. Ini exercise paling "kardio" di ZenoFit.</p></div>
+        <div class="block"><h4>Bagian tubuh yang digerakkan</h4><div class="targets"><span class="target">Lengan</span><span class="target">Dada</span><span class="target">Bahu depan</span><span class="target">Trisep</span></div></div>
+        <div class="block"><h4>Cara kerja di game</h4>
+          <ol class="steps">
+            <li>Papan kayu datang dari depan lalu meluncur ke titik pukulnya. Posisinya diacak: pukulan lurus (50%), hook dari samping (25%), atau uppercut dari bawah (25%), tidak pernah tiga jenis sama berturut-turut.</li>
+            <li>Papan <span class="mint">Mint</span> dipukul tangan kiri, papan <span class="amber">Amber</span> dipukul tangan kanan. Tangan virtual otomatis mengepal selama ronde.</li>
+            <li>Pukul papan sampai patah. Pukulan keras (kecepatan tangan ≥ <span class="num">0,45 m/s</span>) memberi bonus <span class="num">+25</span> dan getaran kuat.</li>
+          </ol>
+        </div>
+        <div class="block"><h4>Yang tidak dihitung</h4>
+          <ul class="rules"><li>Kibasan pergelangan di dekat dada (kepalan harus ≥ <span class="num">16 cm</span> di depan badan).</li><li>Tangan diam yang ditaruh di depan papan (kecepatan minimal <span class="num">0,18 m/s</span>).</li></ul>
+        </div>
+      </div>
+      <div class="pane">
+        <h4>Latihan aslinya</h4>
+        <figure>
+          <div class="imgbox photo"><img src="img/jab.png" alt="Pelatih tinju memperagakan jab kiri yang benar dari tiga sudut" loading="lazy"></div>
+          <figcaption>Jab dalam tinju. Di ZenoFit gerakan yang sama dilakukan sambil duduk. Foto: Dr.Palm22, CC BY-SA 4.0, Wikimedia Commons.</figcaption>
+        </figure>
+        <p>Versi biasanya adalah <b>seated punches</b> atau <i>chair boxing</i>: duduk tegak di kursi, lalu bergantian melakukan jab lurus, hook ke samping, dan uppercut ke atas selama 30–60 detik.</p>
+        <div class="videos">
+          <a class="video" href="https://www.youtube.com/watch?v=rVmf_m9UyYY" target="_blank" rel="noopener"><i class="play"></i><span>Chair Boxing Workout – Seated Exercise Video<small>YouTube · tinju sambil duduk</small></span></a>
+          <a class="video" href="https://www.youtube.com/watch?v=cKFJc29tLUI" target="_blank" rel="noopener"><i class="play"></i><span>5-2-1-0 Exercise Demo: Seated Punches<small>YouTube · demo singkat</small></span></a>
+        </div>
+      </div>
+    </div>
+  </article>
+
+  <!-- 02 Wide Split -->
+  <article class="ex" id="wide-split">
+    <div class="ex-top">
+      <span class="id">02</span><h3>Wide Split</h3><span class="tag">Buka dada dan punggung atas</span>
+      <div class="badges"><span class="badge">Active</span><span class="badge">Level A</span><span class="badge">Waktu 30 / 45 s</span></div>
+    </div>
+    <div class="ex-body">
+      <div class="pane">
+        <div class="block"><h4>Tujuan</h4><p>Membalik posisi bungkuk saat menatap layar: kedua lengan dibuka lebar ke samping sehingga dada terbuka dan otot punggung atas menarik bahu ke belakang.</p></div>
+        <div class="block"><h4>Bagian tubuh yang digerakkan</h4><div class="targets"><span class="target">Punggung atas</span><span class="target">Dada</span><span class="target">Bahu belakang</span></div></div>
+        <div class="block"><h4>Cara kerja di game</h4>
+          <ol class="steps">
+            <li>Dekatkan kedua tangan ke orb chi di depan dada (jarak antar tangan ≤ <span class="num">30 cm</span>). Tangan virtual berubah menangkup.</li>
+            <li>Tahan <span class="num">0,45 s</span> sampai orb penuh, membesar, dan memancarkan partikel. Tangan berubah mengepal.</li>
+            <li>Rentangkan kedua lengan lebar ke samping setinggi dada, sedikit ke depan (bidang <span class="num">20°</span> yang aman untuk sendi bahu), sampai kedua papan di samping pecah.</li>
+            <li>Setelah papan pecah, tangan kembali normal dan papan baru muncul <span class="num">0,7 s</span> kemudian.</li>
+          </ol>
+        </div>
+        <div class="block"><h4>Yang tidak dihitung</h4>
+          <ul class="rules"><li>Membuka lengan tanpa mengisi orb dulu.</li><li>Menyentuh orb sekilas (kurang dari <span class="num">0,45 s</span>).</li><li>Membuka lengan di ketinggian pangkuan, bukan setinggi dada.</li></ul>
+        </div>
+      </div>
+      <div class="pane">
+        <h4>Latihan aslinya</h4>
+        <figure>
+          <div class="diagram" role="img" aria-label="Diagram tampak atas: tangan berkumpul di orb depan dada lalu dibuka lebar ke dua papan di samping">
+            <svg viewBox="0 0 260 170" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <ellipse cx="130" cy="140" rx="46" ry="16" stroke="var(--muted)"/>
+              <circle cx="130" cy="138" r="13" fill="var(--surface)"/>
+              <path d="M126 125 l4 -6 l4 6" stroke="var(--muted)"/>
+              <circle cx="130" cy="72" r="13" stroke="var(--sky)" fill="color-mix(in srgb, var(--sky) 20%, transparent)"/>
+              <path d="M88 138 Q100 96 122 78" stroke="var(--muted)" stroke-dasharray="4 4"/>
+              <path d="M172 138 Q160 96 138 78" stroke="var(--muted)" stroke-dasharray="4 4"/>
+              <path d="M84 136 Q62 110 44 92" stroke="var(--mint)" stroke-width="2.5"/>
+              <path d="M44 92 l2 10 M44 92 l10 1" stroke="var(--mint)" stroke-width="2.5"/>
+              <path d="M176 136 Q198 110 216 92" stroke="var(--amber)" stroke-width="2.5"/>
+              <path d="M216 92 l-2 10 M216 92 l-10 1" stroke="var(--amber)" stroke-width="2.5"/>
+              <rect x="18" y="62" width="10" height="38" rx="2" transform="rotate(-18 23 81)" fill="color-mix(in srgb, var(--amber) 25%, transparent)" stroke="var(--muted)"/>
+              <rect x="232" y="62" width="10" height="38" rx="2" transform="rotate(18 237 81)" fill="color-mix(in srgb, var(--amber) 25%, transparent)" stroke="var(--muted)"/>
+              <text x="130" y="48" text-anchor="middle" font-size="11" fill="var(--muted)" stroke="none" font-family="JetBrains Mono, monospace">orb chi</text>
+              <text x="130" y="166" text-anchor="middle" font-size="10" fill="var(--muted)" stroke="none" font-family="JetBrains Mono, monospace">tampak atas</text>
+            </svg>
+          </div>
+          <figcaption>Diagram gerakan di game, tampak dari atas: kumpulkan tangan di orb (garis putus), lalu buka lebar ke papan samping.</figcaption>
+        </figure>
+        <p>Versi biasanya adalah <b>seated reverse fly</b> atau <i>chest opener</i>: duduk tegak, kedua lengan lurus di depan dada, lalu buka ke samping sambil merapatkan tulang belikat. Bisa tanpa beban, dengan botol minum, atau dumbbell ringan.</p>
+        <div class="videos">
+          <a class="video" href="https://www.youtube.com/watch?v=QICCsyKVP-g" target="_blank" rel="noopener"><i class="play"></i><span>How To Do A Reverse Fly with Nicole Uribarri<small>YouTube · punggung, postur, buka dada</small></span></a>
+          <a class="video" href="https://www.youtube.com/watch?v=1jpBatm8RYw" target="_blank" rel="noopener"><i class="play"></i><span>How To Seated Dumbbell Reverse Fly<small>YouTube · versi duduk</small></span></a>
+        </div>
+      </div>
+    </div>
+  </article>
+
+  <!-- 08 Shoulder Press -->
+  <article class="ex" id="shoulder-press">
+    <div class="ex-top">
+      <span class="id">08</span><h3>Shoulder Press</h3><span class="tag">Dorong kedua tangan ke atas teratur</span>
+      <div class="badges"><span class="badge">Active</span><span class="badge">Level A</span><span class="badge">2 × 12 rep</span><span class="badge">Dumbbell opsional</span></div>
+    </div>
+    <div class="ex-body">
+      <div class="pane">
+        <div class="block"><h4>Tujuan</h4><p>Melatih dorongan lengan ke atas kepala secara terkontrol, gerakan yang hampir tidak pernah dilakukan saat duduk di depan laptop.</p></div>
+        <div class="block"><h4>Bagian tubuh yang digerakkan</h4><div class="targets"><span class="target">Bahu</span><span class="target">Trisep</span></div></div>
+        <div class="block"><h4>Cara kerja di game</h4>
+          <ol class="steps">
+            <li>Di tiap sisi ada garis cahaya vertikal dari setinggi bahu sampai di atas kepala, dengan cincin awal di bawah dan kotak target di atas.</li>
+            <li><b>Set 1 (naik):</b> mulai dari cincin awal, dorong kedua tangan ke atas menyusuri garis sampai kotak target. Turunkan lagi ke cincin awal untuk rep berikutnya.</li>
+            <li><b>Set 2 (turun):</b> arahnya dibalik. Cincin awal di atas, target di bawah, jadi yang dinilai adalah gerakan menurunkan dengan pelan.</li>
+            <li>Ikuti manik tempo: naik <span class="num">1 s</span>, tahan, turun <span class="num">2 s</span>. Rep yang tetap di jalur ≥ <span class="num">65%</span> waktu mendapat bonus.</li>
+          </ol>
+        </div>
+        <div class="block"><h4>Yang tidak dihitung</h4>
+          <ul class="rules"><li>Goyang tangan naik-turun sedikit di tengah garis.</li><li>Gerakan terlalu cepat (kurang dari <span class="num">0,45 s</span> dari awal ke target).</li><li>Tangan keluar jalur lebih dari <span class="num">0,35 s</span>.</li></ul>
+        </div>
+      </div>
+      <div class="pane">
+        <h4>Latihan aslinya</h4>
+        <figure>
+          <div class="imgbox pair"><img src="img/shoulder-press-1.png" alt="Posisi awal shoulder press: dumbbell setinggi bahu" loading="lazy"><img src="img/shoulder-press-2.png" alt="Posisi akhir shoulder press: dumbbell di atas kepala" loading="lazy"></div>
+          <figcaption>Dumbbell shoulder press, posisi awal dan akhir. Ilustrasi: Everkinetic, CC BY-SA 3.0, Wikimedia Commons.</figcaption>
+        </figure>
+        <p>Versi biasanya adalah <b>seated dumbbell shoulder press</b>: duduk di kursi bersandaran, dumbbell setinggi bahu, dorong lurus ke atas lalu turunkan pelan. Di ZenoFit dumbbell bersifat opsional; tanpa beban pun gerakannya tetap bisa dilakukan.</p>
+        <div class="videos">
+          <a class="video" href="https://www.youtube.com/watch?v=4ERVblKZzHc" target="_blank" rel="noopener"><i class="play"></i><span>How To: Seated Dumbbell Shoulder Press (at home)<small>YouTube · pakai kursi biasa</small></span></a>
+          <a class="video" href="https://www.youtube.com/watch?v=JmJzqda_0XQ" target="_blank" rel="noopener"><i class="play"></i><span>Seated Dumbbell Shoulder Press – Under 60s How-to<small>YouTube · Schaum Fitness</small></span></a>
+        </div>
+      </div>
+    </div>
+  </article>
+
+  <!-- 09 Bicep Curl -->
+  <article class="ex" id="bicep-curl">
+    <div class="ex-top">
+      <span class="id">09</span><h3>Bicep Curl</h3><span class="tag">Tekuk dan luruskan lengan perlahan</span>
+      <div class="badges"><span class="badge">Active</span><span class="badge">Level A</span><span class="badge">2 × 12 rep</span><span class="badge">Dumbbell opsional</span></div>
+    </div>
+    <div class="ex-body">
+      <div class="pane">
+        <div class="block"><h4>Tujuan</h4><p>Melatih tekukan siku penuh, dari lengan lurus ke bawah sampai tangan di depan bahu, dengan siku tetap di sisi badan.</p></div>
+        <div class="block"><h4>Bagian tubuh yang digerakkan</h4><div class="targets"><span class="target">Bisep</span><span class="target">Lengan bawah</span></div></div>
+        <div class="block"><h4>Cara kerja di game</h4>
+          <ol class="steps">
+            <li>Di tiap sisi ada lengkung cahaya 5 titik, dari samping pinggang ke depan bahu, dengan orb sebagai target.</li>
+            <li><b>Set 1 (fleksi):</b> mulai dari bawah, tekuk siku dan bawa tangan menyusuri lengkung ke orb di depan bahu.</li>
+            <li><b>Set 2 (ekstensi):</b> arahnya dibalik. Mulai dari atas, luruskan lengan perlahan ke bawah.</li>
+            <li>Lengkung sengaja melengkung ke depan sehingga tangan bergerak seperti curl sungguhan, bukan sekadar naik lurus.</li>
+          </ol>
+        </div>
+        <div class="block"><h4>Yang tidak dihitung</h4>
+          <ul class="rules"><li>Tekukan setengah jalan atau goyang kecil di tengah lengkung.</li><li>Mengayun cepat (kurang dari <span class="num">0,45 s</span>).</li><li>Keluar dari lengkung terlalu lama.</li></ul>
+        </div>
+      </div>
+      <div class="pane">
+        <h4>Latihan aslinya</h4>
+        <figure>
+          <div class="imgbox"><img src="img/biceps-curl-cdc.gif" alt="Animasi bicep curl sambil duduk di kursi" loading="lazy"></div>
+          <figcaption>Bicep curl sambil duduk. Animasi: Centers for Disease Control and Prevention (CDC), domain publik, Wikimedia Commons.</figcaption>
+        </figure>
+        <p>Versi biasanya adalah <b>seated dumbbell bicep curl</b>: duduk tegak, siku menempel di sisi badan, telapak menghadap depan, lalu tekuk siku sampai tangan dekat bahu dan turunkan pelan.</p>
+        <div class="videos">
+          <a class="video" href="https://www.youtube.com/watch?v=yfCz6ChTOOE" target="_blank" rel="noopener"><i class="play"></i><span>Exercise Tutorial: Seated Bicep Curl<small>YouTube · fokus form tanpa mengayun</small></span></a>
+          <a class="video" href="https://www.youtube.com/watch?v=8I640AY2j-U" target="_blank" rel="noopener"><i class="play"></i><span>How to do a Bicep Curl with Dumbbell Sitting<small>YouTube · langkah demi langkah</small></span></a>
+        </div>
+      </div>
+    </div>
+  </article>
+
+  <!-- 11 Lateral Raise -->
+  <article class="ex" id="lateral-raise">
+    <div class="ex-top">
+      <span class="id">11</span><h3>Lateral Raise</h3><span class="tag">Angkat lengan ke samping setinggi bahu</span>
+      <div class="badges"><span class="badge">Active</span><span class="badge">Level A</span><span class="badge">2 × 12 rep</span></div>
+    </div>
+    <div class="ex-body">
+      <div class="pane">
+        <div class="block"><h4>Tujuan</h4><p>Mengangkat kedua lengan ke samping sampai setinggi bahu, gerakan yang melatih bahu bagian samping dan jarang terpakai saat mengetik.</p></div>
+        <div class="block"><h4>Bagian tubuh yang digerakkan</h4><div class="targets"><span class="target">Bahu samping</span><span class="target">Punggung atas</span></div></div>
+        <div class="block"><h4>Cara kerja di game</h4>
+          <ol class="steps">
+            <li>Di tiap sisi ada lengkung cahaya seperempat lingkaran, dari samping pinggang naik ke samping bahu, dengan kotak target di ujung atas.</li>
+            <li><b>Set 1 (mengangkat):</b> mulai dari bawah, angkat lengan ke samping menyusuri lengkung sampai kotak target setinggi bahu.</li>
+            <li><b>Set 2 (menurunkan):</b> arahnya dibalik. Turunkan lengan perlahan dari setinggi bahu ke samping pinggang.</li>
+            <li>Target berhenti setinggi bahu, tidak sampai ke atas kepala.</li>
+          </ol>
+        </div>
+        <div class="block"><h4>Yang tidak dihitung</h4>
+          <ul class="rules"><li>Mengangkat setengah jalan lalu turun lagi berulang-ulang.</li><li>Menyentak lengan ke atas terlalu cepat.</li><li>Lengan keluar jalur (misalnya diangkat ke depan, bukan ke samping).</li></ul>
+        </div>
+      </div>
+      <div class="pane">
+        <h4>Latihan aslinya</h4>
+        <figure>
+          <div class="imgbox pair"><img src="img/lateral-raise-1.png" alt="Posisi awal lateral raise: dumbbell di samping badan" loading="lazy"><img src="img/lateral-raise-2.png" alt="Posisi akhir lateral raise: lengan terangkat ke samping setinggi bahu" loading="lazy"></div>
+          <figcaption>Dumbbell lateral raise, posisi awal dan akhir. Ilustrasi: Everkinetic, CC BY-SA 3.0, Wikimedia Commons.</figcaption>
+        </figure>
+        <p>Versi biasanya adalah <b>seated dumbbell lateral raise</b>: duduk tegak, lengan di samping badan, angkat ke samping dengan siku sedikit ditekuk sampai setinggi bahu, lalu turunkan pelan. Ilustrasi di atas versi berdiri; gerakan lengannya sama.</p>
+        <div class="videos">
+          <a class="video" href="https://www.youtube.com/watch?v=yKAxVcU3nfw" target="_blank" rel="noopener"><i class="play"></i><span>Seated Dumbbell Lateral Raises (Tutorial + Tips)<small>YouTube · versi duduk</small></span></a>
+          <a class="video" href="https://www.youtube.com/watch?v=Pq1MY5lz4Jo" target="_blank" rel="noopener"><i class="play"></i><span>Seated Dumbbell Lateral Raise<small>YouTube · demo singkat</small></span></a>
+        </div>
+      </div>
+    </div>
+  </article>
+</section>
+
+<!-- ============================ MOBILITY ============================ -->
+<section class="cat" aria-labelledby="cat-mobility">
+  <div class="cat-head">
+    <span class="eyebrow">Kategori 2 dari 3</span>
+    <h2 id="cat-mobility">Mobility</h2>
+    <p>Gerakan memutar dan meraih yang membuat sendi bahu dan pergelangan bergerak sepenuh jangkauannya. Tempo lebih santai; yang dinilai adalah jalur gerakan, bukan tenaga.</p>
+  </div>
+
+  <!-- 03 Sky Reach -->
+  <article class="ex" id="sky-reach">
+    <div class="ex-top">
+      <span class="id">03</span><h3>Sky Reach</h3><span class="tag">Angkat lentera dari dada ke atas</span>
+      <div class="badges"><span class="badge">Mobility</span><span class="badge">Level A</span><span class="badge">Waktu 30 / 45 s</span></div>
+    </div>
+    <div class="ex-body">
+      <div class="pane">
+        <div class="block"><h4>Tujuan</h4><p>Meraih ke atas secara diagonal dari depan dada, meregangkan bahu depan yang biasanya tertekuk saat bekerja, tanpa harus mendongakkan leher berlebihan.</p></div>
+        <div class="block"><h4>Bagian tubuh yang digerakkan</h4><div class="targets"><span class="target">Bahu</span><span class="target">Lengan atas</span><span class="target">Sisi badan</span></div></div>
+        <div class="block"><h4>Cara kerja di game</h4>
+          <ol class="steps">
+            <li>Ambil lentera dari cincin di depan dada bagian bawah.</li>
+            <li>Bawa lentera naik secara diagonal mengikuti manik jalur ke cincin langit di atas. Posisi cincin dibatasi sehingga sudut pandang ke atas maksimal <span class="num">45°</span>.</li>
+            <li>Tahan di cincin langit <span class="num">0,40 s</span> untuk melepas lentera. Posisi cincin bergeser sedikit tiap kali, dan tiap lentera ke-4 berwarna emas (bonus).</li>
+          </ol>
+        </div>
+        <div class="block"><h4>Yang tidak dihitung</h4>
+          <ul class="rules"><li>Menaruh tangan diam di atas kepala dan menunggu. Lentera harus diambil dari dada dulu.</li><li>Menyentuh cincin langit sekilas tanpa menahan.</li></ul>
+        </div>
+      </div>
+      <div class="pane">
+        <h4>Latihan aslinya</h4>
+        <figure>
+          <div class="imgbox photo"><img src="img/overhead-desk-stretch.jpg" alt="Perempuan duduk di meja kerja dengan laptop meregangkan kedua lengan ke atas kepala" loading="lazy"></div>
+          <figcaption>Peregangan meraih ke atas di meja kerja. Foto: Shixart1985, CC BY 2.0, Wikimedia Commons.</figcaption>
+        </figure>
+        <p>Versi biasanya adalah <b>seated overhead reach</b>: duduk tegak, lalu raih ke atas dengan satu atau dua tangan bergantian, sedikit diagonal, lalu turunkan ke depan dada.</p>
+        <div class="videos">
+          <a class="video" href="https://www.youtube.com/watch?v=YDHwzhLxzos" target="_blank" rel="noopener"><i class="play"></i><span>Alternating Overhead Reach<small>YouTube · meraih bergantian sambil duduk</small></span></a>
+          <a class="video" href="https://www.youtube.com/watch?v=aJBEW7a4ADc" target="_blank" rel="noopener"><i class="play"></i><span>Seated Overhead Stretch<small>YouTube · seri latihan kursi</small></span></a>
+        </div>
+      </div>
+    </div>
+  </article>
+
+  <!-- 04 Orbit Flow -->
+  <article class="ex" id="orbit-flow">
+    <div class="ex-top">
+      <span class="id">04</span><h3>Orbit Flow</h3><span class="tag">Putaran bahu halus dan terarah</span>
+      <div class="badges"><span class="badge">Mobility</span><span class="badge">Level A</span><span class="badge">Waktu 30 / 45 s</span></div>
+    </div>
+    <div class="ex-body">
+      <div class="pane">
+        <div class="block"><h4>Tujuan</h4><p>Membuat lingkaran yang halus dan berkesinambungan dengan kedua tangan di depan badan, supaya sendi bahu bergerak memutar tanpa hentakan.</p></div>
+        <div class="block"><h4>Bagian tubuh yang digerakkan</h4><div class="targets"><span class="target">Bahu</span><span class="target">Punggung atas</span><span class="target">Koordinasi kiri-kanan</span></div></div>
+        <div class="block"><h4>Cara kerja di game</h4>
+          <ol class="steps">
+            <li>Dua cincin cahaya muncul di depan badan, dimiringkan <span class="num">25°</span> seperti permukaan meja yang condong.</li>
+            <li>Telusuri kedua cincin bersamaan dengan gerakan cermin: tangan kiri dan kanan berputar ke arah berlawanan.</li>
+            <li>Arah putaran berganti tiap <span class="num">12 s</span> (keluar, lalu ke dalam). Manik progres mengisi lingkaran; satu putaran penuh memberi poin, lebih banyak bila temponya pas (sekitar <span class="num">0,75</span> putaran per detik).</li>
+          </ol>
+        </div>
+        <div class="block"><h4>Yang tidak dihitung</h4>
+          <ul class="rules"><li>Lingkaran kecil dari pergelangan saja (radius di bawah sekitar <span class="num">10 cm</span>).</li><li>Gerakan bolak-balik; maju dan mundur saling menghapus.</li><li>Tangan menjauh dari bidang cincin.</li></ul>
+        </div>
+      </div>
+      <div class="pane">
+        <h4>Latihan aslinya</h4>
+        <figure>
+          <div class="diagram" role="img" aria-label="Diagram tampak depan: dua cincin miring di depan badan, tangan kiri dan kanan berputar berlawanan arah">
+            <svg viewBox="0 0 260 170" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="130" cy="30" r="14"/>
+              <path d="M130 44 V104 M96 58 H164" />
+              <path d="M96 58 L80 96 L92 116 M164 58 L180 96 L168 116"/>
+              <path d="M104 104 H156 M110 104 V150 M150 104 V150" stroke="var(--muted)"/>
+              <ellipse cx="78" cy="120" rx="34" ry="14" stroke="var(--mint)"/>
+              <ellipse cx="182" cy="120" rx="34" ry="14" stroke="var(--amber)"/>
+              <path d="M58 108 l-8 2 l5 6" stroke="var(--mint)"/>
+              <path d="M202 108 l8 2 l-5 6" stroke="var(--amber)"/>
+              <text x="78" y="152" text-anchor="middle" font-size="10" fill="var(--muted)" stroke="none" font-family="JetBrains Mono, monospace">kiri</text>
+              <text x="182" y="152" text-anchor="middle" font-size="10" fill="var(--muted)" stroke="none" font-family="JetBrains Mono, monospace">kanan</text>
+              <text x="130" y="166" text-anchor="middle" font-size="10" fill="var(--muted)" stroke="none" font-family="JetBrains Mono, monospace">cincin miring 25°, putaran cermin</text>
+            </svg>
+          </div>
+          <figcaption>Diagram gerakan di game: dua cincin miring di depan badan, kedua tangan berputar berlawanan arah.</figcaption>
+        </figure>
+        <p>Versi biasanya mirip <b>shoulder circles</b> yang dilakukan di depan badan: duduk tegak, kedua tangan sedikit di depan dada, lalu gambar lingkaran besar dan pelan seperti mengelap meja dengan dua tangan, kemudian balik arah.</p>
+        <div class="videos">
+          <a class="video" href="https://www.youtube.com/watch?v=shcSlZEnNp0" target="_blank" rel="noopener"><i class="play"></i><span>Seated Shoulder Circles<small>YouTube · pemanasan sendi bahu</small></span></a>
+          <a class="video" href="https://www.youtube.com/watch?v=l6vdsbBSnaA" target="_blank" rel="noopener"><i class="play"></i><span>How To: Shoulder Circles for Better Mobility<small>YouTube · putaran sendi terkontrol</small></span></a>
+        </div>
+      </div>
+    </div>
+  </article>
+
+  <!-- 05 Wrist Twist -->
+  <article class="ex" id="wrist-twist">
+    <div class="ex-top">
+      <span class="id">05</span><h3>Wrist Twist</h3><span class="tag">Putar pergelangan ringan anti-RSI</span>
+      <div class="badges"><span class="badge">Mobility</span><span class="badge">Level A</span><span class="badge">Waktu 30 / 45 s</span></div>
+    </div>
+    <div class="ex-body">
+      <div class="pane">
+        <div class="block"><h4>Tujuan</h4><p>Memutar lengan bawah ke arah telapak menghadap atas lalu menghadap bawah, kebalikan dari posisi statis tangan di atas mouse dan keyboard.</p></div>
+        <div class="block"><h4>Bagian tubuh yang digerakkan</h4><div class="targets"><span class="target">Pergelangan tangan</span><span class="target">Lengan bawah</span></div></div>
+        <div class="block"><h4>Cara kerja di game</h4>
+          <ol class="steps">
+            <li>Dua dial menghadap pemain, satu di depan tiap tangan. Jarum dial mengikuti putaran lengan bawah (jempol ke atas = <span class="num">0°</span>).</li>
+            <li>Putar kedua jempol <b>ke luar</b> bersamaan sampai jarum mencapai penanda emas (<span class="num">55°</span> di Standard; <span class="num">45°</span> Gentle, <span class="num">65°</span> Active).</li>
+            <li>Tahan <span class="num">0,30 s</span>. Penanda tiap tangan berubah hijau begitu tercapai, jadi kedua tangan tidak harus pas bersamaan.</li>
+            <li>Setelah keduanya hijau, rep dihitung dan target berganti: putar kedua jempol <b>ke dalam</b>.</li>
+          </ol>
+        </div>
+        <div class="block"><h4>Yang tidak dihitung</h4>
+          <ul class="rules"><li>Memutar ke arah yang salah.</li><li>Mengayun seluruh lengan; lengan bawah harus tetap di tempat (bergeser maks. <span class="num">18 cm</span> selama satu rep). Pergeseran pelan karena lelah antar rep tetap dimaklumi.</li></ul>
+        </div>
+      </div>
+      <div class="pane">
+        <h4>Latihan aslinya</h4>
+        <figure>
+          <div class="imgbox"><img src="img/pronation-supination.jpg" alt="Tiga posisi tangan: supinasi telapak ke atas, netral, dan pronasi telapak ke bawah, dengan diagram tulang radius dan ulna" loading="lazy"></div>
+          <figcaption>Supinasi (telapak ke atas), netral, dan pronasi (telapak ke bawah). Gambar: Elatmani s, CC BY-SA 3.0, Wikimedia Commons.</figcaption>
+        </figure>
+        <p>Versi biasanya adalah <b>forearm pronation–supination</b>: duduk, siku ditekuk <span class="num">90°</span> dan menempel di sisi badan, lalu putar telapak bergantian menghadap atas dan bawah. Bisa sambil memegang botol atau palu ringan untuk tambahan beban.</p>
+        <div class="videos">
+          <a class="video" href="https://www.youtube.com/watch?v=ZY-OIuj8qOE" target="_blank" rel="noopener"><i class="play"></i><span>How to Do Seated Forearm Pronation and Supination<small>YouTube · versi duduk</small></span></a>
+          <a class="video" href="https://www.youtube.com/watch?v=PuDhgEDhGCs" target="_blank" rel="noopener"><i class="play"></i><span>Forearm Supination and Pronation Exercise<small>YouTube · demo gerakan</small></span></a>
+        </div>
+      </div>
+    </div>
+  </article>
+
+  <!-- 10 Arm Circles -->
+  <article class="ex" id="arm-circles">
+    <div class="ex-top">
+      <span class="id">10</span><h3>Arm Circles</h3><span class="tag">Putar lengan ke depan, lalu ke belakang</span>
+      <div class="badges"><span class="badge">Mobility</span><span class="badge">Level A</span><span class="badge">2 × 12 rep</span><span class="badge">Dumbbell opsional</span></div>
+    </div>
+    <div class="ex-body">
+      <div class="pane">
+        <div class="block"><h4>Tujuan</h4><p>Memutar lengan yang terentang ke samping dalam lingkaran besar, ke depan lalu ke belakang, sehingga sendi bahu berputar penuh.</p></div>
+        <div class="block"><h4>Bagian tubuh yang digerakkan</h4><div class="targets"><span class="target">Bahu</span><span class="target">Punggung atas</span></div></div>
+        <div class="block"><h4>Cara kerja di game</h4>
+          <ol class="steps">
+            <li>Rentangkan kedua lengan ke samping. Di ujung tiap tangan ada cincin cahaya tegak (bidang samping badan) dengan radius sekitar <span class="num">14–20 cm</span>.</li>
+            <li>Ikuti 4 orb checkpoint satu per satu: atas → depan → bawah → belakang. Setelah 4 checkpoint, satu putaran dihitung sebagai satu rep.</li>
+            <li><b>Set 1</b> berputar ke depan, <b>Set 2</b> berputar ke belakang, masing-masing 12 rep.</li>
+          </ol>
+        </div>
+        <div class="block"><h4>Yang tidak dihitung</h4>
+          <ul class="rules"><li>Lingkaran kecil di tengah cincin; tangan harus berada di garis cincin.</li><li>Putaran terlalu cepat (minimal <span class="num">1,2 s</span> per putaran) atau kurang dari <span class="num">70%</span> putaran ke arah yang benar.</li><li>Gerakan maju-mundur yang tidak memutar.</li></ul>
+        </div>
+      </div>
+      <div class="pane">
+        <h4>Latihan aslinya</h4>
+        <figure>
+          <div class="diagram" role="img" aria-label="Diagram tampak depan: lengan terentang ke samping, tangan membuat lingkaran di bidang samping">
+            <svg viewBox="0 0 260 170" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="130" cy="34" r="14"/>
+              <path d="M130 48 V108 M104 62 H156"/>
+              <path d="M104 62 L40 64 M156 62 L220 64"/>
+              <path d="M108 108 H152 M112 108 V152 M148 108 V152" stroke="var(--muted)"/>
+              <ellipse cx="36" cy="64" rx="11" ry="30" stroke="var(--mint)"/>
+              <ellipse cx="224" cy="64" rx="11" ry="30" stroke="var(--amber)"/>
+              <circle cx="36" cy="34" r="4" fill="var(--mint)" stroke="none"/>
+              <circle cx="224" cy="34" r="4" fill="var(--amber)" stroke="none"/>
+              <path d="M47 50 l-1 -9 l-7 5" stroke="var(--mint)"/>
+              <path d="M213 50 l1 -9 l7 5" stroke="var(--amber)"/>
+              <text x="130" y="166" text-anchor="middle" font-size="10" fill="var(--muted)" stroke="none" font-family="JetBrains Mono, monospace">cincin di samping, 4 checkpoint</text>
+            </svg>
+          </div>
+          <figcaption>Diagram gerakan di game: lengan terentang ke samping, tangan memutar cincin tegak di bidang samping badan.</figcaption>
+        </figure>
+        <p>Versi biasanya adalah <b>arm circles</b>: duduk tegak, rentangkan lengan ke samping setinggi bahu, lalu buat lingkaran ke depan selama beberapa detik dan balik ke belakang. Di ZenoFit lingkarannya dibuat cukup besar supaya bahu ikut berputar, bukan hanya pergelangan.</p>
+        <div class="videos">
+          <a class="video" href="https://www.youtube.com/watch?v=dFSxyj2X9AQ" target="_blank" rel="noopener"><i class="play"></i><span>Sitting Arm Circles<small>YouTube · versi duduk</small></span></a>
+          <a class="video" href="https://www.youtube.com/watch?v=Gred163j8U4" target="_blank" rel="noopener"><i class="play"></i><span>Arm Circles Forward Backward<small>YouTube · ke depan dan ke belakang</small></span></a>
+        </div>
+      </div>
+    </div>
+  </article>
+</section>
+
+<!-- ============================ POSTURE ============================ -->
+<section class="cat" aria-labelledby="cat-posture">
+  <div class="cat-head">
+    <span class="eyebrow">Kategori 3 dari 3</span>
+    <h2 id="cat-posture">Posture</h2>
+    <p>Gerakan memutar badan dan leher. Keduanya berstatus <b>Level B</b>: game tidak pernah memberi bonus kecepatan, dan dalam Quick Break maksimal dua ronde Level B yang tidak pernah berurutan.</p>
+  </div>
+
+  <!-- 06 Torso Twist -->
+  <article class="ex" id="torso-twist">
+    <div class="ex-top">
+      <span class="id">06</span><h3>Torso Twist</h3><span class="tag">Putar tubuh atas ke kiri dan kanan</span>
+      <div class="badges"><span class="badge">Posture</span><span class="badge lvb">Level B</span><span class="badge">Waktu 30 / 45 s</span></div>
+    </div>
+    <div class="ex-body">
+      <div class="pane">
+        <div class="block"><h4>Tujuan</h4><p>Memutar punggung atas ke kiri dan kanan sambil duduk, gerakan yang hilang saat badan terpaku menghadap monitor berjam-jam.</p></div>
+        <div class="block"><h4>Bagian tubuh yang digerakkan</h4><div class="targets"><span class="target">Otot inti</span><span class="target">Punggung atas</span><span class="target">Pinggang samping</span></div></div>
+        <div class="block"><h4>Cara kerja di game</h4>
+          <ol class="steps">
+            <li>Letakkan kedua tangan di depan dada, di dalam cincin pelindung dada (radius <span class="num">32 cm</span>).</li>
+            <li>Papan kayu muncul di samping kiri atau kanan. Putar tubuh atas bersama kepala ke arah papan, sekitar <span class="num">42,5°</span> di Standard (maksimal <span class="num">55°</span> di tingkat mana pun).</li>
+            <li>Tahan selaras <span class="num">0,35 s</span> sampai sinar dari dada mengunci papan dan papan pecah.</li>
+            <li>Dirancang untuk kursi yang tidak berputar; yang berputar adalah badan, bukan kursinya.</li>
+          </ol>
+        </div>
+        <div class="block"><h4>Yang tidak dihitung</h4>
+          <ul class="rules"><li>Menjangkau ke samping dengan satu tangan sementara badan tetap menghadap depan.</li><li>Hanya menoleh tanpa memutar badan (kepala dan badan maksimal berselisih <span class="num">22°</span>).</li></ul>
+        </div>
+      </div>
+      <div class="pane">
+        <h4>Latihan aslinya</h4>
+        <figure>
+          <div class="imgbox photo"><img src="img/seated-twist.jpg" alt="Perempuan duduk di matras memutar tubuh atas dan kepala ke samping" loading="lazy" style="object-position: center 30%"></div>
+          <figcaption>Putaran tubuh sambil duduk (variasi Bharadvajasana). Foto: yoga mama (yogamama.co.uk), CC BY-SA 2.0, Wikimedia Commons.</figcaption>
+        </figure>
+        <p>Versi biasanya adalah <b>seated thoracic rotation</b> di kursi: duduk tegak, tangan bersilang di dada, pinggul tetap menghadap depan, lalu putar tubuh atas perlahan ke satu sisi, kembali ke tengah, dan ganti sisi.</p>
+        <div class="videos">
+          <a class="video" href="https://www.youtube.com/watch?v=uGl-AG4C1Wc" target="_blank" rel="noopener"><i class="play"></i><span>Seated Thoracic Rotation<small>YouTube · tangan bersilang di dada</small></span></a>
+          <a class="video" href="https://www.youtube.com/watch?v=BlNhowQbyA8" target="_blank" rel="noopener"><i class="play"></i><span>How to do a chair rotation to improve back mobility<small>YouTube · pakai sandaran kursi</small></span></a>
+        </div>
+      </div>
+    </div>
+  </article>
+
+  <!-- 07 Horizon Gaze -->
+  <article class="ex" id="horizon-gaze">
+    <div class="ex-top">
+      <span class="id">07</span><h3>Horizon Gaze</h3><span class="tag">Toleh leher pelan sepanjang horizon</span>
+      <div class="badges"><span class="badge">Posture</span><span class="badge lvb">Level B</span><span class="badge">Waktu 30 / 45 s</span><span class="badge">Tanpa tangan</span></div>
+    </div>
+    <div class="ex-body">
+      <div class="pane">
+        <div class="block"><h4>Tujuan</h4><p>Menoleh ke kiri dan kanan perlahan, sementara tangan beristirahat. Leher biasanya terkunci menghadap satu layar; exercise ini mengajaknya bergerak ke samping dengan pelan.</p></div>
+        <div class="block"><h4>Bagian tubuh yang digerakkan</h4><div class="targets"><span class="target">Leher</span><span class="target">Mata (fokus jauh)</span></div></div>
+        <div class="block"><h4>Cara kerja di game</h4>
+          <ol class="steps">
+            <li>Taruh tangan di pangkuan; controller boleh tidak dipakai. Cincin bidik kecil melayang di depan arah pandangan kepala.</li>
+            <li>Lentera hangat muncul di horizon, kiri atau kanan (sekitar <span class="num">22–50°</span>, sejauh <span class="num">2,2 m</span>). Arahkan cincin bidik ke lentera dengan menoleh.</li>
+            <li>Tahan <span class="num">1 s</span> sampai 12 tanda di sekitar lentera penuh. Bonus diberikan jika seluruh gerakan tetap pelan.</li>
+          </ol>
+        </div>
+        <div class="block"><h4>Yang tidak dihitung</h4>
+          <ul class="rules"><li>Menoleh terlalu cepat (di atas <span class="num">60°/s</span>): progres berhenti dan muncul pesan "Toleh kepala sedikit lebih pelan".</li><li>Mendongak atau menunduk terlalu jauh (lebih dari <span class="num">22°</span>).</li></ul>
+        </div>
+      </div>
+      <div class="pane">
+        <h4>Latihan aslinya</h4>
+        <figure>
+          <div class="diagram" role="img" aria-label="Diagram tampak atas: kepala menoleh pelan ke lentera di kiri dan kanan horizon">
+            <svg viewBox="0 0 260 170" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M30 120 A100 100 0 0 1 230 120" stroke="var(--line)" stroke-dasharray="3 5"/>
+              <ellipse cx="130" cy="136" rx="40" ry="14" stroke="var(--muted)"/>
+              <circle cx="130" cy="130" r="15" fill="var(--surface)"/>
+              <path d="M125 116 l5 -7 l5 7"/>
+              <path d="M130 130 L64 54" stroke="var(--amber)" stroke-dasharray="5 4"/>
+              <path d="M130 130 L196 54" stroke="var(--muted)" stroke-dasharray="5 4"/>
+              <circle cx="60" cy="50" r="8" fill="color-mix(in srgb, var(--amber) 35%, transparent)" stroke="var(--amber)"/>
+              <circle cx="200" cy="50" r="8" fill="color-mix(in srgb, var(--amber) 35%, transparent)" stroke="var(--amber)"/>
+              <path d="M108 92 A40 40 0 0 1 152 92" stroke="var(--sage)"/>
+              <path d="M108 92 l2 -8 M108 92 l8 1" stroke="var(--sage)"/>
+              <path d="M152 92 l-2 -8 M152 92 l-8 1" stroke="var(--sage)"/>
+              <text x="130" y="30" text-anchor="middle" font-size="10" fill="var(--muted)" stroke="none" font-family="JetBrains Mono, monospace">lentera di horizon, 22–50°</text>
+              <text x="130" y="166" text-anchor="middle" font-size="10" fill="var(--muted)" stroke="none" font-family="JetBrains Mono, monospace">tampak atas · maks. 60°/s</text>
+            </svg>
+          </div>
+          <figcaption>Diagram gerakan di game, tampak dari atas: menoleh pelan ke lentera di kiri atau kanan, tangan istirahat.</figcaption>
+        </figure>
+        <p>Versi biasanya adalah <b>neck rotation</b>: duduk tegak, bahu rileks, dagu sejajar lantai, lalu toleh perlahan ke satu sisi sejauh nyaman, tahan sebentar, kembali ke tengah, dan ganti sisi.</p>
+        <div class="videos">
+          <a class="video" href="https://www.youtube.com/watch?v=o_YiqXXvvAg" target="_blank" rel="noopener"><i class="play"></i><span>Physiotherapy Stretches For Neck Pain (In Seated)<small>YouTube · peregangan leher sambil duduk</small></span></a>
+          <a class="video" href="https://www.youtube.com/watch?v=FH7z-65ROAk" target="_blank" rel="noopener"><i class="play"></i><span>Neck Rotation Exercise<small>YouTube · demo gerakan menoleh</small></span></a>
+        </div>
+      </div>
+    </div>
+  </article>
+</section>
+
+<footer>
+  <p><b>Sumber data game:</b> kode di <code>godot/mechanics/</code>, <code>godot/core/mechanics_math.gd</code>, <code>godot/core/enums.gd</code>, dan spesifikasi di <code>berkas/GodotDocs/AI-Spec/01-Gameplay-And-Exercises.md</code> (versi 30 November 2026). Angka memakai tingkat Standard.</p>
+  <p><b>Video:</b> link YouTube dipilih dari hasil pencarian sebagai contoh bentuk latihan aslinya. ZenoFit tidak berafiliasi dengan pembuat video.</p>
+  <p><b>Gambar</b> (semua dari Wikimedia Commons, disimpan di folder <code>img/</code>):</p>
+  <ul>
+    <li><code>jab.png</code>: "Jab bw.png" oleh Dr.Palm22, CC BY-SA 4.0</li>
+    <li><code>overhead-desk-stretch.jpg</code>: "Woman stretches at home office desk while working on laptop" oleh Shixart1985, CC BY 2.0</li>
+    <li><code>seated-twist.jpg</code>: "Bharadvajasana position" oleh yoga mama (yogamama.co.uk), CC BY-SA 2.0</li>
+    <li><code>shoulder-press-1.png</code>, <code>shoulder-press-2.png</code>, <code>lateral-raise-1.png</code>, <code>lateral-raise-2.png</code>: Everkinetic, CC BY-SA 3.0</li>
+    <li><code>biceps-curl-cdc.gif</code>: "Biceps curl – CDC strength training for older adults", Centers for Disease Control and Prevention, domain publik</li>
+    <li><code>pronation-supination.jpg</code>: "Rul's by pro- and supination" oleh Elatmani s, CC BY-SA 3.0</li>
+    <li>Diagram Wide Split, Orbit Flow, Arm Circles, dan Horizon Gaze dibuat khusus untuk halaman ini.</li>
+  </ul>
+</footer>
+
+</div>

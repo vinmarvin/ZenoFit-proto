@@ -1,21 +1,36 @@
 class_name OrbitFlowMechanic
 extends MechanicBase
 
-## Orbit Flow (Smooth Shoulder Circles — Signed-Angle Anti-Cheat + Cadence Guide).
-## Replaces untrackable Shoulder Rolls with full-shoulder circular arm motion.
+## Orbit Flow (Smooth Shoulder Circles on Tilted 25 deg Zen Table Plane).
+## Mirrored left/right sweeps with on-ring guide sparks, 12-segment 360 deg progress beads,
+## signed-angle anti-cheat, and cadence band evaluation.
 
 const RING_LEFT_COL := Color(0.32, 0.85, 0.72)
 const RING_RIGHT_COL := Color(0.95, 0.68, 0.28)
-const SPARK_COL := Color(0.92, 0.98, 0.88)
+const SPARK_COL := Color(0.96, 0.99, 0.90)
+const PROGRESS_LIT_COL := Color(0.98, 0.86, 0.40)
+
+const PLANE_TILT_DEG: float = 25.0
+const DIRECTION_SWITCH_SECONDS: float = 12.0
+const PROGRESS_SEGMENTS: int = 12
+const PLANE_DIST_TOL_M: float = 0.22
 
 var _left_ring: Node3D = null
 var _right_ring: Node3D = null
-var _left_spark: Node3D = null
-var _right_spark: Node3D = null
-var _center_l_spec: Vector3 = Vector3(-0.22, 0.04, 0.40)
-var _center_r_spec: Vector3 = Vector3(0.22, 0.04, 0.40)
+var _left_sparks: Array[MeshInstance3D] = []
+var _right_sparks: Array[MeshInstance3D] = []
+var _left_progress_beads: Array[MeshInstance3D] = []
+var _right_progress_beads: Array[MeshInstance3D] = []
+var _left_progress_mats: Array[StandardMaterial3D] = []
+var _right_progress_mats: Array[StandardMaterial3D] = []
 
-var _clockwise: bool = true
+var _center_l_spec: Vector3 = Vector3(-0.26, -0.08, 0.46)
+var _center_r_spec: Vector3 = Vector3(0.26, -0.08, 0.46)
+var _u_axis_spec: Vector3 = Vector3.RIGHT
+var _v_axis_spec: Vector3 = Vector3(0.0, sin(deg_to_rad(PLANE_TILT_DEG)), cos(deg_to_rad(PLANE_TILT_DEG)))
+var _n_axis_spec: Vector3 = Vector3(0.0, cos(deg_to_rad(PLANE_TILT_DEG)), -sin(deg_to_rad(PLANE_TILT_DEG)))
+
+var _outward_sweep: bool = true
 var _dir_timer_s: float = 0.0
 var _guide_phase: float = 0.0
 var _has_prev_l: bool = false
@@ -25,25 +40,134 @@ var _prev_ang_r: float = 0.0
 var _signed_progress_rad: float = 0.0
 var _loop_elapsed_s: float = 0.0
 
+func _compute_plane_and_centers() -> void:
+	var tilt_rad := deg_to_rad(PLANE_TILT_DEG)
+	_u_axis_spec = Vector3.RIGHT
+	_v_axis_spec = Vector3(0.0, sin(tilt_rad), cos(tilt_rad))
+	_n_axis_spec = Vector3(0.0, cos(tilt_rad), -sin(tilt_rad))
+
+	var r := preset.orbit_radius_m
+	var center_x := maxf(profile.shoulder_width_m * 0.5 + 0.04, r + 0.07)
+	var center_z := clampf(0.46 + get_target_distance_offset_m(), 0.34, 0.70)
+	_center_l_spec = Vector3(-center_x, -0.08, center_z)
+	_center_r_spec = Vector3(center_x, -0.08, center_z)
+
+func sample_ring_point_spec(center_spec: Vector3, radius_m: float, angle_rad: float) -> Vector3:
+	return center_spec + _u_axis_spec * (radius_m * cos(angle_rad)) + _v_axis_spec * (radius_m * sin(angle_rad))
+
+func _create_tilted_ring(center_spec: Vector3, radius_m: float, col: Color) -> Node3D:
+	var root := Node3D.new()
+	var torus := MechanicBase.make_thin_torus(radius_m, 0.005, 40, 10)
+	_attach_mesh(torus, _make_clean_material(col, 0.45, 0.78), root)
+	if arena_root != null:
+		arena_root.add_child(root)
+	_set_node_world_pos(root, center_spec)
+	root.basis = Basis(Vector3.UP, body_frame.get_godot_yaw_rad()) * Basis(Vector3.RIGHT, deg_to_rad(PLANE_TILT_DEG))
+	return root
+
+func _create_ring_sparks(col: Color, out_sparks: Array[MeshInstance3D]) -> void:
+	for i in range(3):
+		var sphere := SphereMesh.new()
+		var rad := 0.026 if i == 0 else (0.018 if i == 1 else 0.012)
+		sphere.radius = rad
+		sphere.height = rad * 2.0
+		sphere.radial_segments = 12
+		sphere.rings = 8
+		var alpha := 0.96 if i == 0 else (0.62 if i == 1 else 0.35)
+		var c := SPARK_COL if i == 0 else col.lightened(0.25)
+		var mi := _attach_mesh(sphere, _make_clean_material(c, 0.80 if i == 0 else 0.50, alpha), arena_root)
+		out_sparks.append(mi)
+
+func _create_progress_beads(col: Color, out_beads: Array[MeshInstance3D], out_mats: Array[StandardMaterial3D]) -> void:
+	var sphere := SphereMesh.new()
+	sphere.radius = 0.010
+	sphere.height = 0.020
+	sphere.radial_segments = 10
+	sphere.rings = 6
+	for _i in range(PROGRESS_SEGMENTS):
+		var mat := _make_clean_material(col, 0.30, 0.32)
+		var mi := _attach_mesh(sphere, mat, arena_root)
+		out_beads.append(mi)
+		out_mats.append(mat)
+
 func _on_start() -> void:
-	_clockwise = true
+	_outward_sweep = true
 	_dir_timer_s = 0.0
 	_guide_phase = 0.0
 	_has_prev_l = false
 	_has_prev_r = false
 	_signed_progress_rad = 0.0
 	_loop_elapsed_s = 0.0
+	_compute_plane_and_centers()
 
 	var r := preset.orbit_radius_m
 	if hand_mode != ZenoEnums.HandMode.RIGHT_ONLY:
-		_left_ring = create_glow_ring(r, 0.016, RING_LEFT_COL, 0.75)
-		_set_node_world_pos(_left_ring, _center_l_spec)
-		_left_spark = create_glow_orb(0.028, SPARK_COL, 0.95)
+		_left_ring = _create_tilted_ring(_center_l_spec, r, RING_LEFT_COL)
+		_create_progress_beads(RING_LEFT_COL, _left_progress_beads, _left_progress_mats)
+		_create_ring_sparks(RING_LEFT_COL, _left_sparks)
 	if hand_mode != ZenoEnums.HandMode.LEFT_ONLY:
-		_right_ring = create_glow_ring(r, 0.016, RING_RIGHT_COL, 0.75)
+		_right_ring = _create_tilted_ring(_center_r_spec, r, RING_RIGHT_COL)
+		_create_progress_beads(RING_RIGHT_COL, _right_progress_beads, _right_progress_mats)
+		_create_ring_sparks(RING_RIGHT_COL, _right_sparks)
+	_layout_progress_beads(0.0)
+	_update_sparks()
+	status_hint = ZenoI18n.pick(
+		"Trace mirrored outward circles along the tilted Zen rings",
+		"Putar keluar simetris mengikuti cincin Zen miring"
+	)
+
+func apply_target_distance_offset(new_offset_m: float) -> void:
+	super.apply_target_distance_offset(new_offset_m)
+	_compute_plane_and_centers()
+	if _left_ring != null:
+		_set_node_world_pos(_left_ring, _center_l_spec)
+	if _right_ring != null:
 		_set_node_world_pos(_right_ring, _center_r_spec)
-		_right_spark = create_glow_orb(0.028, SPARK_COL, 0.95)
-	status_hint = ZenoEnums.get_exercise_cue(exercise_id)
+	_layout_progress_beads(clampf(_signed_progress_rad / TAU, 0.0, 1.0))
+	_update_sparks()
+
+func _dir_sign_left() -> float:
+	return 1.0 if _outward_sweep else -1.0
+
+func _dir_sign_right() -> float:
+	return -1.0 if _outward_sweep else 1.0
+
+func _layout_progress_beads(progress_ratio: float) -> void:
+	var r := preset.orbit_radius_m
+	var lit_count := int(floor(clampf(progress_ratio, 0.0, 1.0) * float(PROGRESS_SEGMENTS) + 0.001))
+	_layout_hand_progress_beads(_center_l_spec, r, 0.0, _dir_sign_left(), lit_count, RING_LEFT_COL, _left_progress_beads, _left_progress_mats)
+	_layout_hand_progress_beads(_center_r_spec, r, PI, _dir_sign_right(), lit_count, RING_RIGHT_COL, _right_progress_beads, _right_progress_mats)
+
+func _layout_hand_progress_beads(
+	center_spec: Vector3,
+	radius_m: float,
+	start_ang: float,
+	dir_sign: float,
+	lit_count: int,
+	base_col: Color,
+	beads: Array[MeshInstance3D],
+	mats: Array[StandardMaterial3D]
+) -> void:
+	for i in range(beads.size()):
+		var ang := start_ang + dir_sign * (float(i) / float(PROGRESS_SEGMENTS)) * TAU
+		_set_node_world_pos(beads[i], sample_ring_point_spec(center_spec, radius_m, ang))
+		var is_lit := i < lit_count
+		beads[i].scale = Vector3.ONE * (1.35 if is_lit else 0.85)
+		var col := PROGRESS_LIT_COL if is_lit else base_col
+		mats[i].albedo_color = Color(col.r, col.g, col.b, 0.92 if is_lit else 0.28)
+		mats[i].emission = col
+		mats[i].emission_energy_multiplier = 0.85 if is_lit else 0.25
+
+func _update_sparks() -> void:
+	var r := preset.orbit_radius_m
+	var dir_l := _dir_sign_left()
+	var dir_r := _dir_sign_right()
+	var head_ang_l := 0.0 + dir_l * _guide_phase
+	var head_ang_r := PI + dir_r * _guide_phase
+	for i in range(_left_sparks.size()):
+		_set_node_world_pos(_left_sparks[i], sample_ring_point_spec(_center_l_spec, r, head_ang_l - dir_l * 0.22 * float(i)))
+	for i in range(_right_sparks.size()):
+		_set_node_world_pos(_right_sparks[i], sample_ring_point_spec(_center_r_spec, r, head_ang_r - dir_r * 0.22 * float(i)))
 
 func update_mechanic(
 	dt: float,
@@ -61,41 +185,47 @@ func update_mechanic(
 ) -> void:
 	_dir_timer_s += dt
 	_loop_elapsed_s += dt
-	if _dir_timer_s >= 10.0:
+	if _dir_timer_s >= DIRECTION_SWITCH_SECONDS:
 		_dir_timer_s = 0.0
-		_clockwise = not _clockwise
+		_outward_sweep = not _outward_sweep
 		_signed_progress_rad = 0.0
-		status_hint = "Switch direction — circle smoothly %s" % ("forward" if _clockwise else "backward")
+		_has_prev_l = false
+		_has_prev_r = false
+		var dir_lbl := ZenoI18n.pick("outward", "ke luar") if _outward_sweep else ZenoI18n.pick("inward", "ke dalam")
+		status_hint = ZenoI18n.pick("Switch direction — circle smoothly %s!", "Ganti arah — putar halus %s!") % dir_lbl
 
-	var dir_sign := 1.0 if _clockwise else -1.0
-	_guide_phase += dt * preset.orbit_cadence_hz * TAU * dir_sign
-	var r := preset.orbit_radius_m
-	if _left_spark != null:
-		_set_node_world_pos(_left_spark, _center_l_spec + Vector3(0.0, r * sin(_guide_phase), r * cos(_guide_phase) * 0.45))
-	if _right_spark != null:
-		_set_node_world_pos(_right_spark, _center_r_spec + Vector3(0.0, r * sin(_guide_phase), r * cos(_guide_phase) * 0.45))
+	_guide_phase += dt * preset.orbit_cadence_hz * TAU
+	_update_sparks()
 
-	var min_r := maxf(0.10, r * 0.55)
+	var min_r := maxf(0.10, preset.orbit_radius_m * 0.55)
 	var step_delta := 0.0
+	var dir_l := _dir_sign_left()
+	var dir_r := _dir_sign_right()
 
 	if hand_mode == ZenoEnums.HandMode.LEFT_ONLY:
-		step_delta = _step_hand_orbit(curr_left_local_spec, _center_l_spec, dir_sign, min_r, true)
+		step_delta = _step_hand_orbit(curr_left_local_spec, _center_l_spec, dir_l, min_r, true)
 	elif hand_mode == ZenoEnums.HandMode.RIGHT_ONLY:
-		step_delta = _step_hand_orbit(curr_right_local_spec, _center_r_spec, dir_sign, min_r, false)
+		step_delta = _step_hand_orbit(curr_right_local_spec, _center_r_spec, dir_r, min_r, false)
 	else:
-		var dl := _step_hand_orbit(curr_left_local_spec, _center_l_spec, dir_sign, min_r, true)
-		var dr := _step_hand_orbit(curr_right_local_spec, _center_r_spec, dir_sign, min_r, false)
+		var dl := _step_hand_orbit(curr_left_local_spec, _center_l_spec, dir_l, min_r, true)
+		var dr := _step_hand_orbit(curr_right_local_spec, _center_r_spec, dir_r, min_r, false)
 		step_delta = (dl + dr) * 0.5
 
 	_signed_progress_rad = maxf(0.0, _signed_progress_rad + step_delta)
+	_layout_progress_beads(clampf(_signed_progress_rad / TAU, 0.0, 1.0))
+
 	if _signed_progress_rad >= TAU:
 		_signed_progress_rad -= TAU
 		_complete_circle()
+	elif step_delta < -0.02:
+		var dir_lbl := ZenoI18n.pick("outward", "ke luar") if _outward_sweep else ZenoI18n.pick("inward", "ke dalam")
+		status_hint = ZenoI18n.pick("Follow the glowing sparks %s!", "Ikuti percikan cahaya %s!") % dir_lbl
 
 func _step_hand_orbit(hand_spec: Vector3, center_spec: Vector3, dir_sign: float, min_r: float, is_left: bool) -> float:
-	var hand_xy := Vector2(hand_spec.x, hand_spec.y)
-	var center_xy := Vector2(center_spec.x, center_spec.y)
-	var ang := atan2(hand_xy.y - center_xy.y, hand_xy.x - center_xy.x)
+	var rel := hand_spec - center_spec
+	var plane_2d := Vector2(rel.dot(_u_axis_spec), rel.dot(_v_axis_spec))
+	var plane_err := absf(rel.dot(_n_axis_spec))
+	var ang := atan2(plane_2d.y, plane_2d.x)
 	var has_prev := _has_prev_l if is_left else _has_prev_r
 	var prev_ang := _prev_ang_l if is_left else _prev_ang_r
 	if is_left:
@@ -104,9 +234,9 @@ func _step_hand_orbit(hand_spec: Vector3, center_spec: Vector3, dir_sign: float,
 	else:
 		_prev_ang_r = ang
 		_has_prev_r = true
-	if not has_prev:
+	if not has_prev or plane_err > PLANE_DIST_TOL_M:
 		return 0.0
-	var eval := MechanicsMath.orbit_flow_evaluate_signed(prev_ang, ang, hand_xy, center_xy, dir_sign, min_r)
+	var eval := MechanicsMath.orbit_flow_evaluate_signed(prev_ang, ang, plane_2d, Vector2.ZERO, dir_sign, min_r)
 	return float(eval["effective_delta_rad"])
 
 func _complete_circle() -> void:
@@ -116,9 +246,22 @@ func _complete_circle() -> void:
 	var res := _record_direct_hit_and_notify(ZenoEnums.Hand.RIGHT, 130 if in_band else 100, in_band)
 	_play_haptic("play_haptic_light_touch", ZenoEnums.Hand.LEFT)
 	_play_haptic("play_haptic_light_touch", ZenoEnums.Hand.RIGHT)
-	status_hint = "Smooth circle! +%d" % int(res["combo_points"])
+	spawn_hit_vfx(_center_l_spec if hand_mode == ZenoEnums.HandMode.LEFT_ONLY else _center_r_spec, SPARK_COL)
+	var dir_lbl := ZenoI18n.pick("outward", "ke luar") if _outward_sweep else ZenoI18n.pick("inward", "ke dalam")
+	status_hint = ZenoI18n.pick("Smooth %s circle! +%d", "Putaran %s halus! +%d") % [dir_lbl, int(res["combo_points"])]
 	_loop_elapsed_s = 0.0
 
 func simulate_auto_action() -> void:
 	_loop_elapsed_s = 1.0 / maxf(0.1, preset.orbit_cadence_hz)
 	_complete_circle()
+
+func clear_arena() -> void:
+	_left_ring = null
+	_right_ring = null
+	_left_sparks.clear()
+	_right_sparks.clear()
+	_left_progress_beads.clear()
+	_right_progress_beads.clear()
+	_left_progress_mats.clear()
+	_right_progress_mats.clear()
+	super.clear_arena()

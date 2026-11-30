@@ -5,12 +5,16 @@ extends Node
 ## looped background music (Main Menu / Workout Play / Workout Complete, see ZenoMusic).
 
 signal tracking_origin_recentered()
+## OpenXR session left the FOCUSED state (system menu / overlay took input focus).
+signal app_focus_lost()
 
 var xr_interface: XRInterface = null
 var is_xr_active: bool = false
 var passthrough_enabled: bool = false
 var haptics_enabled: bool = true
 var haptic_intensity: float = 1.0
+var requested_refresh_hz: float = 72.0
+var applied_refresh_hz: float = 72.0
 var audio_volume: float = 0.8:
 	set(value):
 		audio_volume = clampf(value, 0.0, 1.0)
@@ -32,6 +36,8 @@ var _sfx_players: Dictionary = {}
 var _sfx_bank: Dictionary = {}
 var _music_players: Dictionary = {}
 var _music_tweens: Dictionary = {}
+var _hand_pinch_state: Dictionary = {ZenoEnums.Hand.LEFT: false, ZenoEnums.Hand.RIGHT: false}
+var _ctrl_trigger_state: Dictionary = {ZenoEnums.Hand.LEFT: false, ZenoEnums.Hand.RIGHT: false}
 
 func _ready() -> void:
 	_init_procedural_audio()
@@ -45,6 +51,15 @@ func initialize_platform() -> bool:
 		get_viewport().use_xr = true
 		if xr_interface.has_signal("pose_recentered") and not xr_interface.is_connected("pose_recentered", _on_openxr_pose_recentered):
 			xr_interface.connect("pose_recentered", _on_openxr_pose_recentered)
+		if xr_interface.has_signal("session_visible") and not xr_interface.is_connected("session_visible", _on_openxr_focus_lost):
+			xr_interface.connect("session_visible", _on_openxr_focus_lost)
+		if xr_interface.has_signal("session_loss_pending") and not xr_interface.is_connected("session_loss_pending", _on_openxr_focus_lost):
+			xr_interface.connect("session_loss_pending", _on_openxr_focus_lost)
+		if xr_interface.has_signal("session_begun") and not xr_interface.is_connected("session_begun", _on_openxr_session_begun):
+			xr_interface.connect("session_begun", _on_openxr_session_begun)
+		if xr_interface.has_signal("refresh_rate_changed") and not xr_interface.is_connected("refresh_rate_changed", _on_openxr_refresh_rate_changed):
+			xr_interface.connect("refresh_rate_changed", _on_openxr_refresh_rate_changed)
+		_apply_openxr_refresh_rate()
 		print("[Platform] OpenXR initialized (Reference Space = Local / Seated).")
 	else:
 		is_xr_active = false
@@ -95,22 +110,150 @@ func play_haptic_solid_strike(hand: int) -> void:
 func play_haptic_light_strike(hand: int) -> void:
 	play_haptic(hand, 0.28, 0.035)
 
+func _update_hysteresis(state_map: Dictionary, hand: int, turn_on: bool, turn_off: bool) -> bool:
+	var cur := bool(state_map.get(hand, false))
+	if cur:
+		if turn_off:
+			cur = false
+	elif turn_on:
+		cur = true
+	state_map[hand] = cur
+	return cur
+
+func _is_xform_finite(xf: Transform3D) -> bool:
+	return xf.origin.is_finite() and xf.basis.x.is_finite() and xf.basis.y.is_finite() and xf.basis.z.is_finite()
+
+func _safe_ctrl_forward_world(ctrl: XRController3D) -> Vector3:
+	if ctrl == null:
+		return Vector3(0.0, 0.0, -1.0)
+	var xf := ctrl.global_transform if ctrl.is_inside_tree() else ctrl.transform
+	var raw_fwd := -xf.basis.z
+	if raw_fwd.is_finite() and raw_fwd.length_squared() > 0.0001:
+		return raw_fwd.normalized()
+	return Vector3(0.0, 0.0, -1.0)
+
+func _ctrl_basis_world(ctrl: XRController3D) -> Basis:
+	if ctrl == null:
+		return Basis.IDENTITY
+	var xf := ctrl.global_transform if ctrl.is_inside_tree() else ctrl.transform
+	if not _is_xform_finite(xf) or absf(xf.basis.determinant()) < 1e-6:
+		return Basis.IDENTITY
+	return xf.basis.orthonormalized()
+
+## Controller aim pose: +Y is the thumb-up axis when the controller is held neutrally.
+func _ctrl_roll_deg(ctrl: XRController3D) -> float:
+	if ctrl == null:
+		return 0.0
+	return ZenoGeometry.compute_twist_roll_deg(_ctrl_basis_world(ctrl), Vector3.UP)
+
+## Finger curl targets [thumb, index, middle, ring, pinky] (0 = open, 1 = fist) for a held controller.
+static func compute_controller_curls(trigger: float, grip: float) -> PackedFloat32Array:
+	var t := clampf(trigger, 0.0, 1.0)
+	var g := clampf(grip, 0.0, 1.0)
+	var rest := 0.22
+	var wrap := lerpf(rest, 0.92, g)
+	return PackedFloat32Array([
+		lerpf(0.30, 0.70, maxf(g, t * 0.6)),
+		lerpf(rest, 0.82, t),
+		wrap,
+		wrap,
+		wrap
+	])
+
+const _FINGER_JOINTS := [
+	[XRHandTracker.HAND_JOINT_THUMB_METACARPAL, XRHandTracker.HAND_JOINT_THUMB_PHALANX_PROXIMAL, XRHandTracker.HAND_JOINT_THUMB_PHALANX_DISTAL, XRHandTracker.HAND_JOINT_THUMB_TIP],
+	[XRHandTracker.HAND_JOINT_INDEX_FINGER_METACARPAL, XRHandTracker.HAND_JOINT_INDEX_FINGER_PHALANX_PROXIMAL, XRHandTracker.HAND_JOINT_INDEX_FINGER_PHALANX_DISTAL, XRHandTracker.HAND_JOINT_INDEX_FINGER_TIP],
+	[XRHandTracker.HAND_JOINT_MIDDLE_FINGER_METACARPAL, XRHandTracker.HAND_JOINT_MIDDLE_FINGER_PHALANX_PROXIMAL, XRHandTracker.HAND_JOINT_MIDDLE_FINGER_PHALANX_DISTAL, XRHandTracker.HAND_JOINT_MIDDLE_FINGER_TIP],
+	[XRHandTracker.HAND_JOINT_RING_FINGER_METACARPAL, XRHandTracker.HAND_JOINT_RING_FINGER_PHALANX_PROXIMAL, XRHandTracker.HAND_JOINT_RING_FINGER_PHALANX_DISTAL, XRHandTracker.HAND_JOINT_RING_FINGER_TIP],
+	[XRHandTracker.HAND_JOINT_PINKY_FINGER_METACARPAL, XRHandTracker.HAND_JOINT_PINKY_FINGER_PHALANX_PROXIMAL, XRHandTracker.HAND_JOINT_PINKY_FINGER_PHALANX_DISTAL, XRHandTracker.HAND_JOINT_PINKY_FINGER_TIP]
+]
+
+## Real finger curls from OpenXR hand joints: bend between metacarpal and fingertip segment.
+func compute_hand_tracker_curls(ht: XRHandTracker) -> PackedFloat32Array:
+	var out := PackedFloat32Array([0.2, 0.2, 0.2, 0.2, 0.2])
+	if ht == null:
+		return out
+	for f in range(5):
+		var j: Array = _FINGER_JOINTS[f]
+		var ok := true
+		for jid in j:
+			if not _is_hand_joint_pos_valid(ht, int(jid)):
+				ok = false
+				break
+		if not ok:
+			continue
+		var p0 := ht.get_hand_joint_transform(int(j[0])).origin
+		var p1 := ht.get_hand_joint_transform(int(j[1])).origin
+		var p2 := ht.get_hand_joint_transform(int(j[2])).origin
+		var p3 := ht.get_hand_joint_transform(int(j[3])).origin
+		var base_dir := p1 - p0
+		var tip_dir := p3 - p2
+		if base_dir.length_squared() < 1e-6 or tip_dir.length_squared() < 1e-6:
+			continue
+		var bend := base_dir.angle_to(tip_dir)
+		var max_bend := PI * 0.55 if f == 0 else PI * 0.95
+		out[f] = clampf(bend / max_bend, 0.0, 1.0)
+	return out
+
+func get_controller_profile(ctrl: XRController3D) -> String:
+	if ctrl == null:
+		return ""
+	var tracker := XRServer.get_tracker(ctrl.tracker)
+	if tracker is XRPositionalTracker:
+		return String((tracker as XRPositionalTracker).profile)
+	return ""
+
+func is_controller_hand_interaction_profile(ctrl: XRController3D) -> bool:
+	return get_controller_profile(ctrl).to_lower().contains("hand_interaction")
+
+func _is_hand_joint_pos_valid(ht: XRHandTracker, joint: int) -> bool:
+	return (ht.get_hand_joint_flags(joint) & XRHandTracker.HAND_JOINT_FLAG_POSITION_VALID) != 0
+
 func get_hand_tracker(hand: int) -> XRHandTracker:
 	var tracker_name := &"/user/hand_tracker/left" if hand == ZenoEnums.Hand.LEFT else &"/user/hand_tracker/right"
 	var tracker := XRServer.get_tracker(tracker_name)
 	if tracker is XRHandTracker:
 		var ht := tracker as XRHandTracker
-		if ht.has_tracking_data:
+		if ht.has_tracking_data \
+			and ht.hand_tracking_source != XRHandTracker.HAND_TRACKING_SOURCE_CONTROLLER \
+			and ht.hand_tracking_source != XRHandTracker.HAND_TRACKING_SOURCE_NOT_TRACKED:
 			return ht
 	return null
 
 func is_controller_connected(ctrl: XRController3D = null) -> bool:
 	if not is_xr_active:
 		return true
-	return ctrl != null and ctrl.get_has_tracking_data()
+	if ctrl == null or not ctrl.get_has_tracking_data() or is_controller_hand_interaction_profile(ctrl):
+		return false
+	var xf := ctrl.global_transform if ctrl.is_inside_tree() else ctrl.transform
+	return _is_xform_finite(xf)
 
-func is_hand_tracking_available(hand: int) -> bool:
-	return get_hand_tracker(hand) != null
+func is_hand_interaction_active(ctrl: XRController3D = null) -> bool:
+	if not is_xr_active or ctrl == null or not ctrl.get_has_tracking_data() or not is_controller_hand_interaction_profile(ctrl):
+		return false
+	var xf := ctrl.global_transform if ctrl.is_inside_tree() else ctrl.transform
+	return _is_xform_finite(xf)
+
+func is_hand_tracking_available(hand: int, ctrl: XRController3D = null) -> bool:
+	return get_hand_tracker(hand) != null or is_hand_interaction_active(ctrl)
+
+## Outside active rounds, follow whichever XR input hardware is currently live so menus never deadlock.
+func resolve_menu_input_mode(left_ctrl: XRController3D, right_ctrl: XRController3D, preferred_mode: int) -> int:
+	if not is_xr_active:
+		return preferred_mode
+	var ctrl_live := is_controller_connected(left_ctrl) or is_controller_connected(right_ctrl)
+	var hand_live := is_hand_tracking_available(ZenoEnums.Hand.LEFT, left_ctrl) or is_hand_tracking_available(ZenoEnums.Hand.RIGHT, right_ctrl)
+	if preferred_mode == ZenoEnums.InputMode.HAND_TRACKING:
+		if hand_live:
+			return ZenoEnums.InputMode.HAND_TRACKING
+		if ctrl_live:
+			return ZenoEnums.InputMode.CONTROLLER
+		return ZenoEnums.InputMode.HAND_TRACKING
+	if ctrl_live:
+		return ZenoEnums.InputMode.CONTROLLER
+	if hand_live:
+		return ZenoEnums.InputMode.HAND_TRACKING
+	return ZenoEnums.InputMode.CONTROLLER
 
 ## Session Input Lock: strictly reads ONLY the chosen input source (never switches mid-session).
 func sample_input_pose(
@@ -121,78 +264,207 @@ func sample_input_pose(
 	if locked_input_mode == ZenoEnums.InputMode.HAND_TRACKING:
 		var ht := get_hand_tracker(hand)
 		if ht != null:
-			var palm := ht.get_hand_joint_transform(XRHandTracker.HAND_JOINT_PALM)
-			var thumb := ht.get_hand_joint_transform(XRHandTracker.HAND_JOINT_THUMB_TIP)
-			var idx := ht.get_hand_joint_transform(XRHandTracker.HAND_JOINT_INDEX_FINGER_TIP)
-			var mid := ht.get_hand_joint_transform(XRHandTracker.HAND_JOINT_MIDDLE_FINGER_TIP)
-			var pinch_dist := thumb.origin.distance_to(idx.origin)
-			var grasp_dist := palm.origin.distance_to(mid.origin)
-			var parent_3d := ctrl.get_parent() as Node3D if ctrl != null else null
-			var world_xform: Transform3D = (parent_3d.global_transform * palm) if (parent_3d != null and parent_3d.is_inside_tree()) else palm
-			var roll_deg := rad_to_deg(palm.basis.get_euler().z)
+			var palm_ok := _is_hand_joint_pos_valid(ht, XRHandTracker.HAND_JOINT_PALM)
+			var wrist_ok := _is_hand_joint_pos_valid(ht, XRHandTracker.HAND_JOINT_WRIST)
+			if palm_ok or wrist_ok:
+				var palm := ht.get_hand_joint_transform(XRHandTracker.HAND_JOINT_PALM if palm_ok else XRHandTracker.HAND_JOINT_WRIST)
+				if _is_xform_finite(palm):
+					var thumb_ok := _is_hand_joint_pos_valid(ht, XRHandTracker.HAND_JOINT_THUMB_TIP)
+					var idx_ok := _is_hand_joint_pos_valid(ht, XRHandTracker.HAND_JOINT_INDEX_FINGER_TIP)
+					var mid_ok := _is_hand_joint_pos_valid(ht, XRHandTracker.HAND_JOINT_MIDDLE_FINGER_TIP)
+					var thumb := ht.get_hand_joint_transform(XRHandTracker.HAND_JOINT_THUMB_TIP) if thumb_ok else Transform3D.IDENTITY
+					var idx := ht.get_hand_joint_transform(XRHandTracker.HAND_JOINT_INDEX_FINGER_TIP) if idx_ok else Transform3D.IDENTITY
+					var mid := ht.get_hand_joint_transform(XRHandTracker.HAND_JOINT_MIDDLE_FINGER_TIP) if mid_ok else Transform3D.IDENTITY
+					thumb_ok = thumb_ok and _is_xform_finite(thumb)
+					idx_ok = idx_ok and _is_xform_finite(idx)
+					mid_ok = mid_ok and _is_xform_finite(mid)
+					var pinch_dist := thumb.origin.distance_to(idx.origin) if (thumb_ok and idx_ok) else 999.0
+					var grasp_dist := palm.origin.distance_to(mid.origin) if mid_ok else 999.0
+					var ext_active := is_hand_interaction_active(ctrl)
+					var ext_pinch := ctrl.get_float("trigger") if ext_active else 0.0
+					var ext_grasp := ctrl.get_float("grip") if ext_active else 0.0
+					var turn_on := (thumb_ok and idx_ok and pinch_dist <= 0.032) or ext_pinch >= 0.65
+					var turn_off := ((not (thumb_ok and idx_ok)) or pinch_dist >= 0.050) and ext_pinch <= 0.35
+					var pinching := _update_hysteresis(_hand_pinch_state, hand, turn_on, turn_off)
+					var grasping := (mid_ok and grasp_dist <= 0.075) or ext_grasp >= 0.50
+					var parent_3d := ctrl.get_parent() as Node3D if ctrl != null else null
+					var world_xform: Transform3D = (parent_3d.global_transform * palm) if (parent_3d != null and parent_3d.is_inside_tree()) else palm
+					if _is_xform_finite(world_xform):
+						var thumb_axis := Vector3(-1.0, 0.0, 0.0) if hand == ZenoEnums.Hand.RIGHT else Vector3(1.0, 0.0, 0.0)
+						var roll_deg := ZenoGeometry.compute_twist_roll_deg(world_xform.basis, thumb_axis)
+						var fwd_world := (-world_xform.basis.z).normalized() if world_xform.basis.z.length_squared() > 0.0001 else Vector3(0.0, 0.0, -1.0)
+						if wrist_ok and _is_hand_joint_pos_valid(ht, XRHandTracker.HAND_JOINT_INDEX_FINGER_PHALANX_PROXIMAL):
+							var wrist_xf := ht.get_hand_joint_transform(XRHandTracker.HAND_JOINT_WRIST)
+							var knuck_xf := ht.get_hand_joint_transform(XRHandTracker.HAND_JOINT_INDEX_FINGER_PHALANX_PROXIMAL)
+							if _is_xform_finite(wrist_xf) and _is_xform_finite(knuck_xf):
+								var local_dir := knuck_xf.origin - wrist_xf.origin
+								if local_dir.length() > 0.02:
+									var world_dir := (parent_3d.global_transform.basis * local_dir) if (parent_3d != null and parent_3d.is_inside_tree()) else local_dir
+									if world_dir.is_finite() and world_dir.length_squared() > 0.0001:
+										fwd_world = world_dir.normalized()
+						return {
+							"tracked": true,
+							"origin_world": world_xform.origin,
+							"forward_world": fwd_world,
+							"roll_deg": roll_deg,
+							"pinch": pinching,
+							"grasp": grasping,
+							"basis_world": world_xform.basis.orthonormalized(),
+							"curls": compute_hand_tracker_curls(ht),
+							"source": "hand_tracking"
+						}
+			_hand_pinch_state[hand] = false
+		elif is_hand_interaction_active(ctrl):
+			var trig_h := ctrl.get_float("trigger")
+			var grip_h := ctrl.get_float("grip")
+			var pinching_h := _update_hysteresis(_hand_pinch_state, hand, trig_h >= 0.65, trig_h <= 0.35)
+			var world_pos_h := ctrl.global_position if ctrl.is_inside_tree() else ctrl.position
 			return {
 				"tracked": true,
-				"origin_world": world_xform.origin,
-				"roll_deg": roll_deg,
-				"pinch": pinch_dist <= 0.035,
-				"grasp": grasp_dist <= 0.070,
+				"origin_world": world_pos_h,
+				"forward_world": _safe_ctrl_forward_world(ctrl),
+				"roll_deg": _ctrl_roll_deg(ctrl),
+				"pinch": pinching_h,
+				"grasp": grip_h >= 0.50 or trig_h >= 0.65,
+				"basis_world": _ctrl_basis_world(ctrl),
+				"curls": compute_controller_curls(trig_h, grip_h),
 				"source": "hand_tracking"
 			}
 		if not is_xr_active and ctrl != null:
+			_hand_pinch_state[hand] = false
 			return {
 				"tracked": true,
 				"origin_world": ctrl.global_position if ctrl.is_inside_tree() else ctrl.position,
-				"roll_deg": ctrl.rotation_degrees.z,
+				"forward_world": _safe_ctrl_forward_world(ctrl),
+				"roll_deg": _ctrl_roll_deg(ctrl),
 				"pinch": false,
 				"grasp": true,
+				"basis_world": _ctrl_basis_world(ctrl),
+				"curls": compute_controller_curls(0.0, 0.0),
 				"source": "hand_tracking_sim"
 			}
-		var world_pos := ctrl.global_position if ctrl.is_inside_tree() else ctrl.position
+		_hand_pinch_state[hand] = false
+		var raw_world_pos := ctrl.global_position if (ctrl != null and ctrl.is_inside_tree()) else (ctrl.position if ctrl != null else Vector3.ZERO)
+		var world_pos := raw_world_pos if raw_world_pos.is_finite() else Vector3.ZERO
 		return {
 			"tracked": false,
 			"origin_world": world_pos,
+			"forward_world": _safe_ctrl_forward_world(ctrl),
 			"roll_deg": 0.0,
 			"pinch": false,
 			"grasp": false,
 			"source": "hand_tracking"
 		}
 
-	# Controller Mode (default): read strictly from XRController3D
+	# Controller Mode (default): read strictly from physical XRController3D
 	if ctrl != null:
-		var has_data := ctrl.get_has_tracking_data() if is_xr_active else true
+		var has_data := is_controller_connected(ctrl)
 		var trig := ctrl.get_float("trigger") if (is_xr_active and has_data) else 0.0
 		var grip := ctrl.get_float("grip") if (is_xr_active and has_data) else 0.0
-		var world_pos := ctrl.global_position if ctrl.is_inside_tree() else ctrl.position
+		var trig_pinch := _update_hysteresis(_ctrl_trigger_state, hand, trig >= 0.65, trig <= 0.35) if (is_xr_active and has_data) else false
+		if not (is_xr_active and has_data):
+			_ctrl_trigger_state[hand] = false
+		var raw_pos := ctrl.global_position if ctrl.is_inside_tree() else ctrl.position
+		var world_pos := raw_pos if raw_pos.is_finite() else Vector3.ZERO
+		var roll_deg := _ctrl_roll_deg(ctrl)
 		return {
 			"tracked": has_data,
 			"origin_world": world_pos,
-			"roll_deg": ctrl.rotation_degrees.z,
-			"pinch": trig > 0.60,
+			"forward_world": _safe_ctrl_forward_world(ctrl),
+			"roll_deg": roll_deg,
+			"pinch": trig_pinch,
 			"grasp": grip > 0.50 or trig > 0.60 or not is_xr_active,
+			"basis_world": _ctrl_basis_world(ctrl),
+			"curls": compute_controller_curls(trig, grip),
 			"source": "controller"
 		}
-	return {"tracked": not is_xr_active, "origin_world": Vector3.ZERO, "roll_deg": 0.0, "pinch": false, "grasp": false, "source": "controller"}
+	_ctrl_trigger_state[hand] = false
+	return {"tracked": not is_xr_active, "origin_world": Vector3.ZERO, "forward_world": Vector3(0.0, 0.0, -1.0), "roll_deg": 0.0, "pinch": false, "grasp": false, "source": "controller"}
 
-func get_ui_pointer_ray(hand: int, ctrl: XRController3D, input_mode: int) -> Dictionary:
+func get_ui_pointer_ray(
+	hand: int,
+	ctrl: XRController3D,
+	input_mode: int,
+	head_world_xform: Transform3D = Transform3D.IDENTITY
+) -> Dictionary:
 	if input_mode == ZenoEnums.InputMode.HAND_TRACKING:
 		var ht := get_hand_tracker(hand)
+		var parent_3d := ctrl.get_parent() as Node3D if ctrl != null else null
+		var has_parent := parent_3d != null and parent_3d.is_inside_tree() and _is_xform_finite(parent_3d.global_transform)
 		if ht != null:
-			var palm := ht.get_hand_joint_transform(XRHandTracker.HAND_JOINT_PALM)
-			var parent_3d := ctrl.get_parent() as Node3D if ctrl != null else null
-			var world_xform: Transform3D = (parent_3d.global_transform * palm) if (parent_3d != null and parent_3d.is_inside_tree()) else palm
+			var aim_joint := -1
+			var aim_local := Transform3D.IDENTITY
+			for candidate in [
+				XRHandTracker.HAND_JOINT_INDEX_FINGER_PHALANX_PROXIMAL,
+				XRHandTracker.HAND_JOINT_PALM,
+				XRHandTracker.HAND_JOINT_WRIST
+			]:
+				if _is_hand_joint_pos_valid(ht, candidate):
+					var xf := ht.get_hand_joint_transform(candidate)
+					if _is_xform_finite(xf):
+						aim_joint = candidate
+						aim_local = xf
+						break
+			if aim_joint != -1:
+				var aim_world: Transform3D = (parent_3d.global_transform * aim_local) if has_parent else aim_local
+				var ray_origin := aim_world.origin
+				var ray_dir := (-aim_world.basis.z).normalized() if aim_world.basis.z.length_squared() > 0.0001 else Vector3(0.0, 0.0, -1.0)
+				if head_world_xform.origin.is_finite() and head_world_xform.origin.length_squared() > 0.0001:
+					var head_right := Vector3(head_world_xform.basis.x.x, 0.0, head_world_xform.basis.x.z)
+					head_right = head_right.normalized() if (head_right.is_finite() and head_right.length_squared() > 0.0001) else Vector3.RIGHT
+					var side := -1.0 if hand == ZenoEnums.Hand.LEFT else 1.0
+					var shoulder := head_world_xform.origin + head_right * (0.16 * side) + Vector3(0.0, -0.18, 0.0)
+					var aim_vec := ray_origin - shoulder
+					if aim_vec.is_finite() and aim_vec.length_squared() > 0.01:
+						ray_dir = aim_vec.normalized()
+				elif _is_hand_joint_pos_valid(ht, XRHandTracker.HAND_JOINT_INDEX_FINGER_PHALANX_PROXIMAL) and _is_hand_joint_pos_valid(ht, XRHandTracker.HAND_JOINT_WRIST):
+					var idx_local := ht.get_hand_joint_transform(XRHandTracker.HAND_JOINT_INDEX_FINGER_PHALANX_PROXIMAL)
+					var wrist_local := ht.get_hand_joint_transform(XRHandTracker.HAND_JOINT_WRIST)
+					if _is_xform_finite(idx_local) and _is_xform_finite(wrist_local):
+						var idx_world: Vector3 = (parent_3d.global_transform * idx_local).origin if has_parent else idx_local.origin
+						var wrist_world: Vector3 = (parent_3d.global_transform * wrist_local).origin if has_parent else wrist_local.origin
+						var hand_vec := idx_world - wrist_world
+						if hand_vec.is_finite() and hand_vec.length() > 0.02:
+							ray_dir = hand_vec.normalized()
+				if ray_origin.is_finite() and ray_dir.is_finite() and ray_dir.length_squared() > 0.0001:
+					return {
+						"valid": true,
+						"origin": ray_origin,
+						"dir": ray_dir,
+						"source": "hand_tracking"
+					}
+		if ht == null and is_hand_interaction_active(ctrl):
+			var c_orig := ctrl.global_position if ctrl.is_inside_tree() else ctrl.position
+			var c_fwd := (-ctrl.global_transform.basis.z) if ctrl.is_inside_tree() else (-ctrl.transform.basis.z)
+			if c_orig.is_finite() and c_fwd.is_finite() and c_orig.length_squared() > 0.0001 and c_fwd.length_squared() > 0.0001:
+				return {
+					"valid": true,
+					"origin": c_orig,
+					"dir": c_fwd.normalized(),
+					"source": "hand_interaction"
+				}
+		if not is_xr_active and ctrl != null:
+			var sim_orig := ctrl.global_position if ctrl.is_inside_tree() else ctrl.position
+			var sim_fwd := (-ctrl.global_transform.basis.z) if ctrl.is_inside_tree() else (-ctrl.transform.basis.z)
+			if sim_orig.is_finite() and sim_fwd.is_finite() and sim_fwd.length_squared() > 0.0001:
+				return {
+					"valid": true,
+					"origin": sim_orig,
+					"dir": sim_fwd.normalized(),
+					"source": "hand_tracking_sim"
+				}
+		return {"valid": false, "origin": Vector3.ZERO, "dir": Vector3(0.0, 0.0, -1.0)}
+
+	if ctrl != null and is_controller_connected(ctrl):
+		var c_orig := ctrl.global_position if ctrl.is_inside_tree() else ctrl.position
+		var c_fwd := (-ctrl.global_transform.basis.z) if ctrl.is_inside_tree() else (-ctrl.transform.basis.z)
+		if c_orig.is_finite() and c_fwd.is_finite() and c_fwd.length_squared() > 0.0001:
 			return {
 				"valid": true,
-				"origin": world_xform.origin,
-				"dir": (-world_xform.basis.z).normalized()
+				"origin": c_orig,
+				"dir": c_fwd.normalized(),
+				"source": "controller"
 			}
-	if ctrl != null and (ctrl.get_has_tracking_data() or not is_xr_active):
-		var c_orig := ctrl.global_position if ctrl.is_inside_tree() else ctrl.position
-		var c_dir := (-ctrl.global_transform.basis.z).normalized() if ctrl.is_inside_tree() else (-ctrl.transform.basis.z).normalized()
-		return {
-			"valid": true,
-			"origin": c_orig,
-			"dir": c_dir
-		}
 	return {"valid": false, "origin": Vector3.ZERO, "dir": Vector3(0.0, 0.0, -1.0)}
 
 func _init_procedural_audio() -> void:
@@ -386,3 +658,45 @@ func simulate_recenter() -> void:
 
 func _on_openxr_pose_recentered() -> void:
 	tracking_origin_recentered.emit()
+
+func set_display_refresh_hz(hz: float) -> void:
+	requested_refresh_hz = 90.0 if hz >= 85.0 else 72.0
+	_apply_openxr_refresh_rate()
+
+func _apply_openxr_refresh_rate() -> void:
+	if not is_xr_active or xr_interface == null:
+		applied_refresh_hz = requested_refresh_hz
+		return
+	var openxr := xr_interface as OpenXRInterface
+	if openxr == null:
+		applied_refresh_hz = requested_refresh_hz
+		return
+	var avail := openxr.get_available_display_refresh_rates()
+	var target := requested_refresh_hz
+	if not avail.is_empty():
+		var best := float(avail[0])
+		var best_diff := absf(best - target)
+		for rate in avail:
+			var r := float(rate)
+			var d := absf(r - target)
+			if d < best_diff:
+				best_diff = d
+				best = r
+		target = best
+	openxr.set_display_refresh_rate(target)
+	var current := openxr.get_display_refresh_rate()
+	applied_refresh_hz = current if current > 1.0 else target
+	print("[Platform] OpenXR refresh rate requested=%.0f Hz applied=%.0f Hz (avail=%s)" % [requested_refresh_hz, applied_refresh_hz, str(avail)])
+
+## "session_visible" fires when the session drops from FOCUSED to VISIBLE (PICO/Quest system menu
+## or a system overlay grabbed input). GameFlow ignores it outside an active round.
+func _on_openxr_focus_lost() -> void:
+	app_focus_lost.emit()
+
+func _on_openxr_session_begun() -> void:
+	_apply_openxr_refresh_rate()
+
+func _on_openxr_refresh_rate_changed(refresh_rate: float) -> void:
+	if refresh_rate > 1.0:
+		applied_refresh_hz = refresh_rate
+	print("[Platform] OpenXR runtime confirmed refresh rate: %.0f Hz" % refresh_rate)
