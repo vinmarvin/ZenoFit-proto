@@ -209,6 +209,49 @@ func is_controller_hand_interaction_profile(ctrl: XRController3D) -> bool:
 func _is_hand_joint_pos_valid(ht: XRHandTracker, joint: int) -> bool:
 	return (ht.get_hand_joint_flags(joint) & XRHandTracker.HAND_JOINT_FLAG_POSITION_VALID) != 0
 
+func _is_hand_joint_ori_valid(ht: XRHandTracker, joint: int) -> bool:
+	return (ht.get_hand_joint_flags(joint) & XRHandTracker.HAND_JOINT_FLAG_ORIENTATION_VALID) != 0
+
+## Resolves an upright OpenXR palm basis (-Z fingers, +Y back of hand, -X right thumb / +X left thumb)
+## in tracker-local space. Prefers the 3D wrist+knuckle anatomical triangle (immune to XR runtime
+## quaternion conventions), then converts Godot's XRHandTracker humanoid bone basis (+Y fingers,
+## -Z back of hand) via ZenoHandVisual.humanoid_joint_to_palm_basis().
+func compute_hand_tracker_palm_basis(
+	ht: XRHandTracker,
+	hand: int,
+	fallback_joint_xf: Transform3D = Transform3D.IDENTITY,
+	has_joint_ori: bool = false
+) -> Basis:
+	var is_left := hand == ZenoEnums.Hand.LEFT
+	if ht != null:
+		var w_ok := _is_hand_joint_pos_valid(ht, XRHandTracker.HAND_JOINT_WRIST)
+		var i_ok := _is_hand_joint_pos_valid(ht, XRHandTracker.HAND_JOINT_INDEX_FINGER_PHALANX_PROXIMAL)
+		var p_ok := _is_hand_joint_pos_valid(ht, XRHandTracker.HAND_JOINT_PINKY_FINGER_PHALANX_PROXIMAL)
+		if w_ok and i_ok and p_ok:
+			var w_xf := ht.get_hand_joint_transform(XRHandTracker.HAND_JOINT_WRIST)
+			var i_xf := ht.get_hand_joint_transform(XRHandTracker.HAND_JOINT_INDEX_FINGER_PHALANX_PROXIMAL)
+			var p_xf := ht.get_hand_joint_transform(XRHandTracker.HAND_JOINT_PINKY_FINGER_PHALANX_PROXIMAL)
+			var m_pos := (i_xf.origin + p_xf.origin) * 0.5
+			if _is_hand_joint_pos_valid(ht, XRHandTracker.HAND_JOINT_MIDDLE_FINGER_PHALANX_PROXIMAL):
+				var m_xf := ht.get_hand_joint_transform(XRHandTracker.HAND_JOINT_MIDDLE_FINGER_PHALANX_PROXIMAL)
+				if m_xf.origin.is_finite():
+					m_pos = m_xf.origin
+			if ZenoHandVisual.can_build_palm_basis_from_joints(w_xf.origin, i_xf.origin, m_pos, p_xf.origin):
+				return ZenoHandVisual.palm_basis_from_joints(w_xf.origin, i_xf.origin, m_pos, p_xf.origin, is_left)
+	if has_joint_ori and _is_xform_finite(fallback_joint_xf) and absf(fallback_joint_xf.basis.determinant()) > 1e-6:
+		return ZenoHandVisual.humanoid_joint_to_palm_basis(fallback_joint_xf.basis)
+	if ht != null and _is_hand_joint_pos_valid(ht, XRHandTracker.HAND_JOINT_WRIST) and _is_hand_joint_pos_valid(ht, XRHandTracker.HAND_JOINT_INDEX_FINGER_PHALANX_PROXIMAL):
+		var w_only := ht.get_hand_joint_transform(XRHandTracker.HAND_JOINT_WRIST).origin
+		var i_only := ht.get_hand_joint_transform(XRHandTracker.HAND_JOINT_INDEX_FINGER_PHALANX_PROXIMAL).origin
+		var dir := i_only - w_only
+		if dir.is_finite() and dir.length() > 0.02:
+			var f := dir.normalized()
+			var up_ref := Vector3.UP if absf(f.dot(Vector3.UP)) < 0.95 else Vector3.RIGHT
+			var aim_x := f.cross(up_ref).normalized()
+			var aim_y := aim_x.cross(f).normalized()
+			return ZenoHandVisual.aim_to_palm_basis(Basis(aim_x, aim_y, -f), is_left)
+	return ZenoHandVisual.aim_to_palm_basis(Basis.IDENTITY, is_left)
+
 func get_hand_tracker(hand: int) -> XRHandTracker:
 	var tracker_name := &"/user/hand_tracker/left" if hand == ZenoEnums.Hand.LEFT else &"/user/hand_tracker/right"
 	var tracker := XRServer.get_tracker(tracker_name)
@@ -267,8 +310,14 @@ func sample_input_pose(
 			var palm_ok := _is_hand_joint_pos_valid(ht, XRHandTracker.HAND_JOINT_PALM)
 			var wrist_ok := _is_hand_joint_pos_valid(ht, XRHandTracker.HAND_JOINT_WRIST)
 			if palm_ok or wrist_ok:
-				var palm := ht.get_hand_joint_transform(XRHandTracker.HAND_JOINT_PALM if palm_ok else XRHandTracker.HAND_JOINT_WRIST)
+				var anchor_joint := XRHandTracker.HAND_JOINT_PALM if palm_ok else XRHandTracker.HAND_JOINT_WRIST
+				var palm := ht.get_hand_joint_transform(anchor_joint)
 				if _is_xform_finite(palm):
+					var local_origin := palm.origin
+					if not palm_ok and wrist_ok and _is_hand_joint_pos_valid(ht, XRHandTracker.HAND_JOINT_MIDDLE_FINGER_PHALANX_PROXIMAL):
+						var mid_knuck := ht.get_hand_joint_transform(XRHandTracker.HAND_JOINT_MIDDLE_FINGER_PHALANX_PROXIMAL)
+						if _is_xform_finite(mid_knuck):
+							local_origin = palm.origin.lerp(mid_knuck.origin, 0.5)
 					var thumb_ok := _is_hand_joint_pos_valid(ht, XRHandTracker.HAND_JOINT_THUMB_TIP)
 					var idx_ok := _is_hand_joint_pos_valid(ht, XRHandTracker.HAND_JOINT_INDEX_FINGER_TIP)
 					var mid_ok := _is_hand_joint_pos_valid(ht, XRHandTracker.HAND_JOINT_MIDDLE_FINGER_TIP)
@@ -279,7 +328,7 @@ func sample_input_pose(
 					idx_ok = idx_ok and _is_xform_finite(idx)
 					mid_ok = mid_ok and _is_xform_finite(mid)
 					var pinch_dist := thumb.origin.distance_to(idx.origin) if (thumb_ok and idx_ok) else 999.0
-					var grasp_dist := palm.origin.distance_to(mid.origin) if mid_ok else 999.0
+					var grasp_dist := local_origin.distance_to(mid.origin) if mid_ok else 999.0
 					var ext_active := is_hand_interaction_active(ctrl)
 					var ext_pinch := ctrl.get_float("trigger") if ext_active else 0.0
 					var ext_grasp := ctrl.get_float("grip") if ext_active else 0.0
@@ -288,28 +337,22 @@ func sample_input_pose(
 					var pinching := _update_hysteresis(_hand_pinch_state, hand, turn_on, turn_off)
 					var grasping := (mid_ok and grasp_dist <= 0.075) or ext_grasp >= 0.50
 					var parent_3d := ctrl.get_parent() as Node3D if ctrl != null else null
-					var world_xform: Transform3D = (parent_3d.global_transform * palm) if (parent_3d != null and parent_3d.is_inside_tree()) else palm
-					if _is_xform_finite(world_xform):
+					var has_parent := parent_3d != null and parent_3d.is_inside_tree() and _is_xform_finite(parent_3d.global_transform)
+					var local_palm_basis := compute_hand_tracker_palm_basis(ht, hand, palm, _is_hand_joint_ori_valid(ht, anchor_joint))
+					var world_origin: Vector3 = (parent_3d.global_transform * local_origin) if has_parent else local_origin
+					var world_palm_basis: Basis = (parent_3d.global_transform.basis.orthonormalized() * local_palm_basis).orthonormalized() if has_parent else local_palm_basis
+					if world_origin.is_finite() and world_palm_basis.x.is_finite() and world_palm_basis.y.is_finite() and world_palm_basis.z.is_finite():
 						var thumb_axis := Vector3(-1.0, 0.0, 0.0) if hand == ZenoEnums.Hand.RIGHT else Vector3(1.0, 0.0, 0.0)
-						var roll_deg := ZenoGeometry.compute_twist_roll_deg(world_xform.basis, thumb_axis)
-						var fwd_world := (-world_xform.basis.z).normalized() if world_xform.basis.z.length_squared() > 0.0001 else Vector3(0.0, 0.0, -1.0)
-						if wrist_ok and _is_hand_joint_pos_valid(ht, XRHandTracker.HAND_JOINT_INDEX_FINGER_PHALANX_PROXIMAL):
-							var wrist_xf := ht.get_hand_joint_transform(XRHandTracker.HAND_JOINT_WRIST)
-							var knuck_xf := ht.get_hand_joint_transform(XRHandTracker.HAND_JOINT_INDEX_FINGER_PHALANX_PROXIMAL)
-							if _is_xform_finite(wrist_xf) and _is_xform_finite(knuck_xf):
-								var local_dir := knuck_xf.origin - wrist_xf.origin
-								if local_dir.length() > 0.02:
-									var world_dir := (parent_3d.global_transform.basis * local_dir) if (parent_3d != null and parent_3d.is_inside_tree()) else local_dir
-									if world_dir.is_finite() and world_dir.length_squared() > 0.0001:
-										fwd_world = world_dir.normalized()
+						var roll_deg := ZenoGeometry.compute_twist_roll_deg(world_palm_basis, thumb_axis)
+						var fwd_world := (-world_palm_basis.z).normalized() if world_palm_basis.z.length_squared() > 0.0001 else Vector3(0.0, 0.0, -1.0)
 						return {
 							"tracked": true,
-							"origin_world": world_xform.origin,
+							"origin_world": world_origin,
 							"forward_world": fwd_world,
 							"roll_deg": roll_deg,
 							"pinch": pinching,
 							"grasp": grasping,
-							"basis_world": world_xform.basis.orthonormalized(),
+							"basis_world": world_palm_basis,
 							"curls": compute_hand_tracker_curls(ht),
 							"source": "hand_tracking"
 						}
@@ -326,7 +369,7 @@ func sample_input_pose(
 				"roll_deg": _ctrl_roll_deg(ctrl),
 				"pinch": pinching_h,
 				"grasp": grip_h >= 0.50 or trig_h >= 0.65,
-				"basis_world": _ctrl_basis_world(ctrl),
+				"basis_world": ZenoHandVisual.aim_to_palm_basis(_ctrl_basis_world(ctrl), hand == ZenoEnums.Hand.LEFT),
 				"curls": compute_controller_curls(trig_h, grip_h),
 				"source": "hand_tracking"
 			}
@@ -408,7 +451,9 @@ func get_ui_pointer_ray(
 			if aim_joint != -1:
 				var aim_world: Transform3D = (parent_3d.global_transform * aim_local) if has_parent else aim_local
 				var ray_origin := aim_world.origin
-				var ray_dir := (-aim_world.basis.z).normalized() if aim_world.basis.z.length_squared() > 0.0001 else Vector3(0.0, 0.0, -1.0)
+				var local_aim_basis := compute_hand_tracker_palm_basis(ht, hand, aim_local, _is_hand_joint_ori_valid(ht, aim_joint))
+				var world_aim_basis: Basis = (parent_3d.global_transform.basis.orthonormalized() * local_aim_basis).orthonormalized() if has_parent else local_aim_basis
+				var ray_dir := (-world_aim_basis.z).normalized() if world_aim_basis.z.length_squared() > 0.0001 else Vector3(0.0, 0.0, -1.0)
 				if head_world_xform.origin.is_finite() and head_world_xform.origin.length_squared() > 0.0001:
 					var head_right := Vector3(head_world_xform.basis.x.x, 0.0, head_world_xform.basis.x.z)
 					head_right = head_right.normalized() if (head_right.is_finite() and head_right.length_squared() > 0.0001) else Vector3.RIGHT

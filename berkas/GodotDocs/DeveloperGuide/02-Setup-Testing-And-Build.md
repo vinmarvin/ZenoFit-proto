@@ -65,7 +65,7 @@ Desktop Simulator, headless acceptance tests, and Android APK export/sideloading
 ### Step A — Refresh the Class Cache (Fresh Clones / New Scripts)
 Always run `--import` once on a fresh checkout or after pulling commits that add new `class_name` scripts so `godot/.godot/global_script_class_cache.cfg` stays current.
 
-### Step B — Run the 191-Assertion Acceptance Suite & Boot Check
+### Step B — Run the 195-Assertion Acceptance Suite & Boot Check
 
 #### Linux
 ```bash
@@ -90,16 +90,16 @@ godot --headless --xr-mode off --path godot --quit-after 2
 
 Expected test summary (exit code `0`, zero parse errors, zero ObjectDB leaks):
 ```text
-TOTAL PASSED: 191 | TOTAL FAILED: 0
+TOTAL PASSED: 195 | TOTAL FAILED: 0
 ```
 
 > **Sandbox Note:** If `user://` cannot be written inside an isolated terminal sandbox, `SaveService` automatically falls back to `/tmp/zenofit_userdata/` without failing persistence.
 
 ### Local `user://` Persistence Paths by OS
 ZenoFit writes `calibration_profile.json`, `settings.json`, `sessions.json`, and `personal_best.json` under Godot's `user://` directory (also resettable in-app via `Settings -> Comfort -> Reset Saved Data`):
-- **Linux:** `~/.local/share/godot/app_userdata/ZenoFit (Godot)/`
-- **Windows:** `%APPDATA%\Godot\app_userdata\ZenoFit (Godot)\`
-- **macOS:** `~/Library/Application Support/Godot/app_userdata/ZenoFit (Godot)/`
+- **Linux:** `~/.local/share/godot/app_userdata/ZenoFit/`
+- **Windows:** `%APPDATA%\Godot\app_userdata\ZenoFit\`
+- **macOS:** `~/Library/Application Support/Godot/app_userdata/ZenoFit/`
 
 ---
 
@@ -194,9 +194,9 @@ Run from the repository root (`XR-FP/`, substituting your OS Godot binary if not
    ```
 2. **Sideload & Launch via ADB** (add `-s <serial>` if multiple ADB devices are connected):
    ```bash
-   adb shell am force-stop com.zenofit.godot.mockup
+   adb shell am force-stop com.zenofit.app
    adb install -r godot/build/ZenoFit-Godot-Pico4Ultra.apk   # or ZenoFit-Godot-Quest.apk
-   adb shell monkey -p com.zenofit.godot.mockup -c android.intent.category.LAUNCHER 1
+   adb shell monkey -p com.zenofit.app -c android.intent.category.LAUNCHER 1
    ```
 
 #### Method C — Local Maintainer Scripts (Optional, Linux Workstation Only)
@@ -208,7 +208,7 @@ If you are on the maintainer Linux setup that already has the gitignored `.andro
 
 ### Step 5.5 — Device Logs, Clean Reinstall & Linux Desktop Export
 - **View runtime logs from headset:** `adb logcat -s godot`
-- **Clean reinstall (clears cached permissions/APK signature mismatch):** `adb uninstall com.zenofit.godot.mockup`
+- **Clean reinstall (clears cached permissions/APK signature mismatch):** `adb uninstall com.zenofit.app`
 - **Standalone Linux Desktop Binary (`preset.2`):**
   ```bash
   godot --headless --xr-mode off --path godot --export-debug "Linux Desktop Simulator" build/ZenoFit-Godot-Desktop.x86_64

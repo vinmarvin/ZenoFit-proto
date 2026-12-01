@@ -207,6 +207,7 @@ func _spawn_lantern() -> void:
 	disc.bottom_radius = 0.105
 	disc.height = 0.004
 	disc.radial_segments = 24
+	disc.rings = 1
 	_release_charge_mat = _make_clean_material(col, 0.50, 0.28)
 	_release_charge_disc = _attach_mesh(disc, _release_charge_mat, _release_ring)
 	_release_charge_disc.rotation_degrees = Vector3(90.0, 0.0, 0.0)

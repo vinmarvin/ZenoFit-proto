@@ -54,8 +54,8 @@ All 3D VR menus render high-DPI Godot `Control` trees inside a transparent `SubV
 
 ## 3. FoV-Safe Textured Zeno Mascot (`FloatingMascotCoach`)
 
-- **Model:** Uses `res://assets/Zeno_WithTexture.glb` exclusively (bundled textured rig with `Arm_L`, `Arm_R`, `Head`, `Eye_L/R`, `EyeHappy_L/R`, `Mouth_Smile/Open`, `Ring_1..3`). Legacy `Floating Mascots.glb` was deleted permanently.
-- **Ground Rings Hidden:** `Ground_Ring` and `Ground_Ring_Inner` are set `.visible = false` so floating Zeno stays clean beside panels; all mascot meshes set `cast_shadow = SHADOW_CASTING_SETTING_OFF`.
+- **Model:** Uses `res://assets/Zeno_WithTexture.glb` exclusively (bundled textured rig fitted to `19,414` tris `<= 19,500` budget share, with `Arm_L`, `Arm_R`, `Head`, `Eye_L/R`, `EyeHappy_L/R`, `Mouth_Smile/Open`, `Ring_1..3`). Legacy `Floating Mascots.glb` was deleted permanently.
+- **Ground Rings & Unused Expressions Hidden:** `Ground_Ring`, `Ground_Ring_Inner`, `Mouth_Frown`, `Mouth_Flat`, and `Mouth_O` are set `.visible = false` on load, and active/excited eye & mouth pairs toggle `.visible` (rather than `scale = 0.001`) so hidden meshes submit zero triangles and zero draw calls; all mascot meshes set `cast_shadow = SHADOW_CASTING_SETTING_OFF`.
 - **FoV-Safe Horizontal Clamp (`compute_fov_safe_anchor`):**
   - Enforces horizontal viewing half-angle `<= MAX_FOV_HALF_ANGLE_DEG (23.0°)` across all HUD distances (`1.30–2.20 m`) and app states without overlapping menu buttons:
     - `EXERCISE_PREVIEW`: sits inside left preview column (`px = -min(0.34, preview_z * tan(18°))`, `scale = 0.145`, `facing = +16°`).

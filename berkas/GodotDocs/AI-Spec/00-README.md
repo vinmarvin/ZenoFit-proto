@@ -21,7 +21,7 @@
 | Domain | Locked Decision | Source of Truth |
 | :--- | :--- | :--- |
 | **Engine & Renderer** | Godot `4.7.2.stable`, GDScript only, `gl_compatibility`, OpenXR `Local / Seated Reference Space`, Dynamic Foveation Level 2, selectable `72 / 90 Hz` display refresh rate (`XR_FB_display_refresh_rate`) | `godot/project.godot`, `godot/autoload/platform.gd` |
-| **Platform Targets** | PICO 4 Ultra (`preset.0`), Meta Quest 2/3/3S (`preset.1`), Linux Desktop Simulator (`preset.2`); package `com.zenofit.godot.mockup` | `godot/export_presets.cfg`, `godot/autoload/platform.gd` |
+| **Platform Targets** | PICO 4 Ultra (`preset.0`), Meta Quest 2/3/3S (`preset.1`), Linux Desktop Simulator (`preset.2`); package `com.zenofit.app` | `godot/export_presets.cfg`, `godot/autoload/platform.gd` |
 | **Chair Assumption** | Standard stationary **non-swivel** desk/gaming chair | `godot/core/mechanics_math.gd` |
 | **Core Loop** | **Hybrid Rhythm-Flow**: **11 curated exercises** — `2` timed (`Board Smash`, `Orbit Flow`: `Quick Break` 5-round mix `30.0 s`/round OR single exercise `45.0 s`, with an end-of-round wind-down that lets the live object resolve before the rest), `5` single-set rep-based (`Wide Split`, `Sky Reach`, `Wrist Twist`, `Torso Twist`, `Horizon Gaze`; no visible timer) and `4` two-set mechanical-tension exercises (`2 × 10` single / `2 × 6` Quick Break), all rep-based rounds ending via `require_explicit_round_completion` | `godot/core/session_draw.gd`, `godot/autoload/game_flow.gd`, `godot/mechanics/two_set_tension_mechanic.gd` |
 | **Input Strategy** | **Strict Session Input Lock** (`Controllers` primary, `Hand Tracking` optional); menus auto-resolve live hardware (`resolve_menu_input_mode`) with rays for both modes; active sessions never silently auto-switch (`INPUT_LOST` pauses cleanly) | `godot/autoload/platform.gd`, `godot/main.gd` |
@@ -90,7 +90,7 @@ Every active script and resource in `godot/` maps 1:1 to a specification or guid
   - [`01-Gameplay-And-Exercises.md`](./01-Gameplay-And-Exercises.md) — Core loop, scoring, tempo, and all 11 curated exercises + `MechanicsMath` & `MechanicalTensionGuide` formulas
   - [`02-Coordinate-Space-Calibration-And-Safety.md`](./02-Coordinate-Space-Calibration-And-Safety.md) — `SpecSpace`, stationary `BodyFrame`, 3-step calibration, Session Input Lock, Safety Monitors, `SaveService`
   - [`03-Spatial-UI-Mascot-And-Assets.md`](./03-Spatial-UI-Mascot-And-Assets.md) — `UI.pdf` Dark-Sage UI, 11-screen flow, HUD ergonomics, FoV-safe Zeno, and 3D assets
-  - [`04-Acceptance-Tests-And-Traceability.md`](./04-Acceptance-Tests-And-Traceability.md) — Automated headless test suite (`191` assertions across `22` test functions)
+  - [`04-Acceptance-Tests-And-Traceability.md`](./04-Acceptance-Tests-And-Traceability.md) — Automated headless test suite (`195` assertions across `22` test functions)
 - **Developer Guides (`DeveloperGuide/`):**
   - [`01-Architecture-And-How-It-Works.md`](../DeveloperGuide/01-Architecture-And-How-It-Works.md)
   - [`02-Setup-Testing-And-Build.md`](../DeveloperGuide/02-Setup-Testing-And-Build.md)

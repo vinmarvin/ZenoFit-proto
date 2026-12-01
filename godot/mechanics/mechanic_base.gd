@@ -541,6 +541,8 @@ func create_dial_prop(radius_m: float, ring_color: Color) -> Dictionary:
 	var marker_sphere := SphereMesh.new()
 	marker_sphere.radius = 0.022
 	marker_sphere.height = 0.044
+	marker_sphere.radial_segments = 12
+	marker_sphere.rings = 8
 	var marker_mi := _attach_mesh(marker_sphere, _make_clean_material(Color(0.96, 0.82, 0.36), 0.85, 1.0), target_pivot)
 	marker_mi.position = Vector3(0.0, radius_m, 0.0)
 
@@ -557,6 +559,8 @@ func create_aim_beam(color: Color) -> MeshInstance3D:
 	cyl.top_radius = 0.008
 	cyl.bottom_radius = 0.008
 	cyl.height = 1.0
+	cyl.radial_segments = 10
+	cyl.rings = 1
 	var mi := _attach_mesh(cyl, _make_clean_material(color, 0.65, 0.55), arena_root)
 	return mi
 

@@ -112,11 +112,11 @@ func _bind_rigged_pivots(glb_root: Node) -> void:
 	_ring_2 = glb_root.find_child("Ring_2", true, false) as Node3D
 	_ring_3 = glb_root.find_child("Ring_3", true, false) as Node3D
 
-	# Hide ground shadow rings while floating cleanly beside panels
-	for ground_name in ["Ground_Ring", "Ground_Ring_Inner"]:
-		var gr := glb_root.find_child(ground_name, true, false) as Node3D
-		if gr != null:
-			gr.visible = false
+	# Hide ground shadow rings and unused static mouth variants so they consume zero GPU draw calls
+	for hidden_name in ["Ground_Ring", "Ground_Ring_Inner", "Mouth_Frown", "Mouth_Flat", "Mouth_O"]:
+		var hn := glb_root.find_child(hidden_name, true, false) as Node3D
+		if hn != null:
+			hn.visible = false
 
 	DojoEnvironmentLoader.optimize_meshes(glb_root, true)
 
@@ -242,20 +242,30 @@ func _on_target_hit(_hand: int, _points: int, streak: int, _is_solid: bool) -> v
 		_show_brief_bubble(ZenoI18n.pick("Streak x%d!", "Kombo x%d!") % streak, 1.5)
 
 func _animate_hq_expressions_and_rings(t: float, is_excited: bool) -> void:
-	var happy_scale := Vector3.ONE if is_excited else Vector3.ONE * 0.001
-	var normal_scale := Vector3.ONE * 0.001 if is_excited else Vector3.ONE
 	if _eye_happy_l != null:
-		_eye_happy_l.scale = happy_scale
+		_eye_happy_l.visible = is_excited
+		if is_excited:
+			_eye_happy_l.scale = Vector3.ONE
 	if _eye_happy_r != null:
-		_eye_happy_r.scale = happy_scale
+		_eye_happy_r.visible = is_excited
+		if is_excited:
+			_eye_happy_r.scale = Vector3.ONE
 	if _eye_l != null:
-		_eye_l.scale = normal_scale
+		_eye_l.visible = not is_excited
+		if not is_excited:
+			_eye_l.scale = Vector3.ONE
 	if _eye_r != null:
-		_eye_r.scale = normal_scale
+		_eye_r.visible = not is_excited
+		if not is_excited:
+			_eye_r.scale = Vector3.ONE
 	if _mouth_open != null:
-		_mouth_open.scale = Vector3.ONE if is_excited else Vector3.ONE * 0.001
+		_mouth_open.visible = is_excited
+		if is_excited:
+			_mouth_open.scale = Vector3.ONE
 	if _mouth_smile != null:
-		_mouth_smile.scale = Vector3.ONE * 0.001 if is_excited else Vector3.ONE
+		_mouth_smile.visible = not is_excited
+		if not is_excited:
+			_mouth_smile.scale = Vector3.ONE
 
 	var pulse := 0.85 + 0.15 * sin(t * 4.2)
 	if _ring_1 != null:

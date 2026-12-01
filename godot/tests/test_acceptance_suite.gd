@@ -472,8 +472,150 @@ func test_ex05_wrist_twist() -> void:
 	hv.set_target_curls(PackedFloat32Array(ZenoHandVisual.FIST_CURLS))
 	hv.step_curls(1.0)
 	_assert_true("HAND-MODEL", hv.model_loaded and hv_left.model_loaded and hv.get_curl(2) > 0.95, "Hand_textured.glb loads for both hands and curls into a fist")
+	_verify_hand_tracking_upright_orientation(hv, hv_left)
 	hv.free()
 	hv_left.free()
+
+func _verify_hand_tracking_upright_orientation(hv_right: ZenoHandVisual, hv_left: ZenoHandVisual) -> void:
+	var plat: Node = load("res://autoload/platform.gd").new()
+	plat.is_xr_active = true
+	var ctrl_l := XRController3D.new()
+	ctrl_l.tracker = &"left_hand"
+	var ctrl_r := XRController3D.new()
+	ctrl_r.tracker = &"right_hand"
+	var oxr_to_godot_ht := Basis(Quaternion(0.0, -sqrt(0.5), sqrt(0.5), 0.0))
+	var pos_ori_flags := XRHandTracker.HAND_JOINT_FLAG_POSITION_VALID | XRHandTracker.HAND_JOINT_FLAG_ORIENTATION_VALID
+
+	var ht_l := XRHandTracker.new()
+	ht_l.name = &"/user/hand_tracker/left"
+	ht_l.hand = XRPositionalTracker.TRACKER_HAND_LEFT
+	ht_l.has_tracking_data = true
+	ht_l.hand_tracking_source = XRHandTracker.HAND_TRACKING_SOURCE_UNOBSTRUCTED
+	var ht_r := XRHandTracker.new()
+	ht_r.name = &"/user/hand_tracker/right"
+	ht_r.hand = XRPositionalTracker.TRACKER_HAND_RIGHT
+	ht_r.has_tracking_data = true
+	ht_r.hand_tracking_source = XRHandTracker.HAND_TRACKING_SOURCE_UNOBSTRUCTED
+	XRServer.add_tracker(ht_l)
+	XRServer.add_tracker(ht_r)
+
+	# 1. Humanoid-adjusted palm basis fallback (Godot 4.3+ OpenXRHandTrackingExtension convention):
+	#    Flat palm-down (OpenXR Identity -> fingers -Z, back +Y) and 45 deg inspecting-palms pose.
+	ht_l.set_hand_joint_flags(XRHandTracker.HAND_JOINT_PALM, pos_ori_flags)
+	ht_r.set_hand_joint_flags(XRHandTracker.HAND_JOINT_PALM, pos_ori_flags)
+	ht_l.set_hand_joint_transform(XRHandTracker.HAND_JOINT_PALM, Transform3D(Basis.IDENTITY * oxr_to_godot_ht, Vector3(-0.18, 1.0, -0.40)))
+	ht_r.set_hand_joint_transform(XRHandTracker.HAND_JOINT_PALM, Transform3D(Basis.IDENTITY * oxr_to_godot_ht, Vector3(0.18, 1.0, -0.40)))
+	var pd_l: Dictionary = plat.sample_input_pose(ZenoEnums.Hand.LEFT, ctrl_l, ZenoEnums.InputMode.HAND_TRACKING)
+	var pd_r: Dictionary = plat.sample_input_pose(ZenoEnums.Hand.RIGHT, ctrl_r, ZenoEnums.InputMode.HAND_TRACKING)
+	var bl_down: Basis = pd_l["basis_world"]
+	var br_down: Basis = pd_r["basis_world"]
+	_assert_true(
+		"HAND-TRACK-POSE",
+		(-bl_down.z).distance_to(Vector3.FORWARD) < 0.01 and bl_down.y.distance_to(Vector3.UP) < 0.01 \
+			and (-br_down.z).distance_to(Vector3.FORWARD) < 0.01 and br_down.y.distance_to(Vector3.UP) < 0.01 \
+			and absf(float(pd_r["roll_deg"]) - (-90.0)) < 0.5 and absf(float(pd_l["roll_deg"]) - 90.0) < 0.5,
+		"Godot humanoid XRHandTracker palm-down pose maps to forward fingers (-Z), dorsal up (+Y), and ±90 deg roll"
+	)
+
+	var inspect_oxr := Basis(Vector3.RIGHT, Vector3(0.0, -sqrt(0.5), -sqrt(0.5)), Vector3(0.0, -sqrt(0.5), sqrt(0.5)))
+	ht_l.set_hand_joint_transform(XRHandTracker.HAND_JOINT_PALM, Transform3D(inspect_oxr * oxr_to_godot_ht, Vector3(-0.16, 1.08, -0.36)))
+	ht_r.set_hand_joint_transform(XRHandTracker.HAND_JOINT_PALM, Transform3D(inspect_oxr * oxr_to_godot_ht, Vector3(0.16, 1.08, -0.36)))
+	var insp_l: Basis = plat.sample_input_pose(ZenoEnums.Hand.LEFT, ctrl_l, ZenoEnums.InputMode.HAND_TRACKING)["basis_world"]
+	var insp_r: Basis = plat.sample_input_pose(ZenoEnums.Hand.RIGHT, ctrl_r, ZenoEnums.InputMode.HAND_TRACKING)["basis_world"]
+	_assert_true(
+		"HAND-TRACK-POSE",
+		(-insp_l.y).z > 0.65 and (-insp_r.y).z > 0.65 and (-insp_l.z).y > 0.65 and (-insp_r.z).y > 0.65,
+		"Inspecting hands at 45 deg keeps palms facing the player (+Z) and fingers pointing up-forward (never flipped)"
+	)
+
+	# 2. Full 3D wrist + knuckle anatomical palm triangle (even with POSITION_VALID only):
+	#    Verify palm-down, palm-up, and outward 55 deg Wrist Twist roll on both ZenoHandVisual models.
+	var pos_only := XRHandTracker.HAND_JOINT_FLAG_POSITION_VALID
+	for j in [
+		XRHandTracker.HAND_JOINT_PALM,
+		XRHandTracker.HAND_JOINT_WRIST,
+		XRHandTracker.HAND_JOINT_INDEX_FINGER_PHALANX_PROXIMAL,
+		XRHandTracker.HAND_JOINT_MIDDLE_FINGER_PHALANX_PROXIMAL,
+		XRHandTracker.HAND_JOINT_PINKY_FINGER_PHALANX_PROXIMAL
+	]:
+		ht_l.set_hand_joint_flags(j, pos_only)
+		ht_r.set_hand_joint_flags(j, pos_only)
+
+	var set_knuckles := func(ht: XRHandTracker, is_left: bool, center: Vector3, oxr_b: Basis) -> void:
+		var idx_sign := 1.0 if is_left else -1.0
+		ht.set_hand_joint_transform(XRHandTracker.HAND_JOINT_PALM, Transform3D(Basis.IDENTITY, center))
+		ht.set_hand_joint_transform(XRHandTracker.HAND_JOINT_WRIST, Transform3D(Basis.IDENTITY, center + oxr_b * Vector3(0.0, 0.0, 0.045)))
+		ht.set_hand_joint_transform(XRHandTracker.HAND_JOINT_MIDDLE_FINGER_PHALANX_PROXIMAL, Transform3D(Basis.IDENTITY, center + oxr_b * Vector3(0.0, 0.0, -0.045)))
+		ht.set_hand_joint_transform(XRHandTracker.HAND_JOINT_INDEX_FINGER_PHALANX_PROXIMAL, Transform3D(Basis.IDENTITY, center + oxr_b * Vector3(0.030 * idx_sign, 0.0, -0.042)))
+		ht.set_hand_joint_transform(XRHandTracker.HAND_JOINT_PINKY_FINGER_PHALANX_PROXIMAL, Transform3D(Basis.IDENTITY, center + oxr_b * Vector3(-0.035 * idx_sign, 0.0, -0.038)))
+
+	# Palm-up (supinated: back of hand -Y, fingers -Z -> OpenXR basis rotated 180 deg around Z)
+	var palm_up_oxr := Basis(Vector3.BACK, PI)
+	set_knuckles.call(ht_l, true, Vector3(-0.18, 1.0, -0.40), palm_up_oxr)
+	set_knuckles.call(ht_r, false, Vector3(0.18, 1.0, -0.40), palm_up_oxr)
+	var up_l: Dictionary = plat.sample_input_pose(ZenoEnums.Hand.LEFT, ctrl_l, ZenoEnums.InputMode.HAND_TRACKING)
+	var up_r: Dictionary = plat.sample_input_pose(ZenoEnums.Hand.RIGHT, ctrl_r, ZenoEnums.InputMode.HAND_TRACKING)
+	var skel_l_xf := hv_left._model_root.transform
+	var skel_r_xf := hv_right._model_root.transform
+	var n_s: Node = hv_left._skeleton
+	while n_s != null and n_s != hv_left._model_root:
+		if n_s is Node3D:
+			skel_l_xf = skel_l_xf * (n_s as Node3D).transform
+		n_s = n_s.get_parent()
+	n_s = hv_right._skeleton
+	var inner_r := Transform3D.IDENTITY
+	while n_s != null and n_s != hv_right._model_root:
+		if n_s is Node3D:
+			inner_r = (n_s as Node3D).transform * inner_r
+		n_s = n_s.get_parent()
+	skel_r_xf = hv_right._model_root.transform * inner_r
+	var inner_l := Transform3D.IDENTITY
+	n_s = hv_left._skeleton
+	while n_s != null and n_s != hv_left._model_root:
+		if n_s is Node3D:
+			inner_l = (n_s as Node3D).transform * inner_l
+		n_s = n_s.get_parent()
+	skel_l_xf = hv_left._model_root.transform * inner_l
+
+	var pose_xf_l := Transform3D(up_l["basis_world"] as Basis, up_l["origin_world"] as Vector3)
+	var pose_xf_r := Transform3D(up_r["basis_world"] as Basis, up_r["origin_world"] as Vector3)
+	var thumb_rest_l := hv_left._skeleton.get_bone_global_rest(hv_left._skeleton.find_bone("Bone.004_end_017")).origin
+	var pinky_rest_l := hv_left._skeleton.get_bone_global_rest(hv_left._skeleton.find_bone("Bone.016_end_021")).origin
+	var thumb_rest_r := hv_right._skeleton.get_bone_global_rest(hv_right._skeleton.find_bone("Bone.004_end_017")).origin
+	var pinky_rest_r := hv_right._skeleton.get_bone_global_rest(hv_right._skeleton.find_bone("Bone.016_end_021")).origin
+	var thumb_w_l := pose_xf_l * (skel_l_xf * thumb_rest_l)
+	var pinky_w_l := pose_xf_l * (skel_l_xf * pinky_rest_l)
+	var thumb_w_r := pose_xf_r * (skel_r_xf * thumb_rest_r)
+	var pinky_w_r := pose_xf_r * (skel_r_xf * pinky_rest_r)
+	var marker_w_l := pose_xf_l * hv_left.side_marker.position
+	var marker_w_r := pose_xf_r * hv_right.side_marker.position
+	_assert_true(
+		"HAND-TRACK-POSE",
+		marker_w_l.y < (up_l["origin_world"] as Vector3).y - 0.015 \
+			and marker_w_r.y < (up_r["origin_world"] as Vector3).y - 0.015 \
+			and thumb_w_l.x < pinky_w_l.x - 0.08 \
+			and thumb_w_r.x > pinky_w_r.x + 0.08,
+		"Palm-up 3D knuckles place back-of-hand markers underneath and thumbs outward on both hands"
+	)
+
+	# Outward 55 deg roll from neutral thumb-up handshake (left -55 deg, right +55 deg)
+	var out_l_oxr := Basis(Vector3.BACK, deg_to_rad(55.0)) * ZenoHandVisual.aim_to_palm_basis(Basis.IDENTITY, true)
+	var out_r_oxr := Basis(Vector3.BACK, deg_to_rad(-55.0)) * ZenoHandVisual.aim_to_palm_basis(Basis.IDENTITY, false)
+	set_knuckles.call(ht_l, true, Vector3(-0.20, 0.98, -0.44), out_l_oxr)
+	set_knuckles.call(ht_r, false, Vector3(0.20, 0.98, -0.44), out_r_oxr)
+	var roll_out_l := float(plat.sample_input_pose(ZenoEnums.Hand.LEFT, ctrl_l, ZenoEnums.InputMode.HAND_TRACKING)["roll_deg"])
+	var roll_out_r := float(plat.sample_input_pose(ZenoEnums.Hand.RIGHT, ctrl_r, ZenoEnums.InputMode.HAND_TRACKING)["roll_deg"])
+	_assert_true(
+		"HAND-TRACK-POSE",
+		absf(roll_out_l - (-55.0)) < 1.0 and absf(roll_out_r - 55.0) < 1.0,
+		"Hand-tracked Wrist Twist roll reads -55 deg (left) and +55 deg (right) when thumbs turn outward"
+	)
+
+	XRServer.remove_tracker(ht_l)
+	XRServer.remove_tracker(ht_r)
+	ctrl_l.free()
+	ctrl_r.free()
+	plat.free()
 
 func test_ex06_torso_twist() -> void:
 	var info := MechanicsMath.torso_twist_target(50.0, 0.85, 1.0, 1.25, 55.0)

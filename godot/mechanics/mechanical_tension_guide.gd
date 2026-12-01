@@ -317,7 +317,10 @@ func _add_segment_mesh(a_world: Vector3, b_world: Vector3, radius_m: float, mat:
 	cyl.top_radius = radius_m
 	cyl.bottom_radius = radius_m
 	cyl.height = length
-	cyl.radial_segments = 10
+	cyl.radial_segments = 8
+	cyl.rings = 1
+	cyl.cap_top = false
+	cyl.cap_bottom = false
 	var mi := _attach_mesh(cyl, mat)
 	mi.position = (a_world + b_world) * 0.5
 	var dir := (b_world - a_world).normalized()

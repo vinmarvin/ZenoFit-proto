@@ -8,7 +8,7 @@
 
 ## Engine, Platform & Render Budget
 - **Engine:** Godot `4.7.2.stable`, **GDScript only**, **`gl_compatibility` renderer**, OpenXR enabled (`Reference Space = Local / Seated`), Dynamic Foveation Level 2, `ETC2/ASTC` VRAM compression.
-- **Multi-Platform Targets:** **PICO 4 Ultra** (`preset.0` -> `build/ZenoFit-Godot-Pico4Ultra.apk`), **Meta Quest 2 / 3 / 3S** (`preset.1` -> `build/ZenoFit-Godot-Quest.apk`), and **Linux Desktop Simulator** (`preset.2`). Android package name: `com.zenofit.godot.mockup`.
+- **Multi-Platform Targets:** **PICO 4 Ultra** (`preset.0` -> `build/ZenoFit-Godot-Pico4Ultra.apk`), **Meta Quest 2 / 3 / 3S** (`preset.1` -> `build/ZenoFit-Godot-Quest.apk`), and **Linux Desktop Simulator** (`preset.2`). Android package name: `com.zenofit.app`.
 - **Platform Abstraction:** All XR/vendor calls (OpenXR init, display refresh rate `72/90 Hz`, Session Input Lock sampling, haptics, passthrough, recenter, SFX, background music) MUST pass through `godot/autoload/platform.gd`.
 - **Render Budget (72–90 FPS standalone mobile VR):**
   - Disable real-time shadows (`SHADOW_CASTING_SETTING_OFF` and `DirectionalLight3D.shadow_enabled = false`) across environment, props, Zeno, and 3D UI panels.
@@ -21,7 +21,7 @@
 - `Furin.glb` / `Chawan.glb` — Procedural Blender props (`asset/Objects/zen_props_build.py`; fūrin `1096` tris `0.09 × 0.20 m`, chawan `1622` tris `0.13 × 0.075 m`, origin = bell/bowl centre). Loaded via `ZenPropTarget` (`godot/mechanics/zen_prop_target.gd`) as the Shoulder Press / Bicep Curl end targets: every `*_Accent` material is duplicated per instance and tinted Mint (left) / Amber (right); fūrin glass is alpha-blended; shadows OFF; falls back to the generated orb/box if the GLB is missing.
 - `orb_of_chi.glb` — "orb of Chi" by themighty808 (Sketchfab, CC BY 4.0). Wide Split chi orb via `ChiOrbProp` (`godot/mechanics/chi_orb_prop.gd`), normalized to `0.085 m` radius, emission toned down for `gl_compatibility`.
 - `Hand_textured.glb` — "Rigged Low Poly Hand" by Stickman (Sketchfab, CC BY 4.0, skin texture added). Player hands via `ZenoHandVisual` (`godot/core/hand_visual.gd`): right-hand rig mirrored for the left, re-framed to the OpenXR palm-joint convention, fingers curl from real hand-tracking joints or controller trigger/grip (thumb-up fist around the controller), and auto-clench into a punching fist (`FIST_CURLS`) during Board Smash rounds. Each hand carries a small unshaded identity gem on its back (`HandSideMarker`, `ZenoHandVisual.get_hand_color()`): **Mint = LEFT, Amber = RIGHT**, the same colours as that hand's boards/targets, so the board colour always reads as "which hand" rather than decoration (Torso Twist boards are therefore natural wood). Replaces the old debug hand spheres.
-- `Zeno_WithTexture.glb` — Sole textured rigged mascot coach (generated; used exclusively by `FloatingMascotCoach`; `Ground_Ring*` hidden in runtime). Legacy `Floating Mascots.glb` is deleted and must NOT return.
+- `Zeno_WithTexture.glb` — Sole textured rigged mascot coach (generated & meshoptimizer-fitted to `19,414` tris `<= 19,500` 1.5% scene budget; used exclusively by `FloatingMascotCoach`; `Ground_Ring*` and inactive expression meshes hidden via `.visible = false` in runtime). Legacy `Floating Mascots.glb` is deleted and must NOT return.
 - `KarateBoard.glb` — Interactive wooden breaking board (generated; `604` tris; `Board_Intact` + `Board_Half_Left`/`Right` + `Splinter_1..6` + `Break` animation) managed via `KarateBoardProp`.
 - `audio/MainMenu_BGM.ogg`, `audio/Workout_Play.ogg`, `audio/Workout_Complete.ogg` — Looped background music (imported `loop=true`, originals in `asset/Audio/`). `ZenoMusic.track_for_state()` (`godot/core/music_director.gd`) maps states to tracks and `Platform.play_music()` cross-fades (`0.8 s`): menu screens -> `MainMenu_BGM`; `SESSION_START`/`ROUND_*`/`PAUSED` -> `Workout_Play` (continuous across rounds); `RESULTS` -> `Workout_Complete` looping until the player leaves Results; `SETTINGS`/`EXIT_CONFIRM`/`CALIBRATION` keep the current track. Music follows `audio_volume` x `MUSIC_GAIN 0.55`.
 
@@ -66,7 +66,7 @@ Refresh the local Godot class cache on fresh checkouts or after pulling new `cla
 godot --headless --xr-mode off --path godot --import
 godot --headless --xr-mode off --path godot -s res://tests/run_acceptance_tests.gd
 ```
-Target: `TOTAL PASSED: 191 | TOTAL FAILED: 0` (`22` test groups) with zero Godot parse errors or ObjectDB leaks.
+Target: `TOTAL PASSED: 195 | TOTAL FAILED: 0` (`22` test groups) with zero Godot parse errors or ObjectDB leaks.
 
 ## Non-Medical Product Boundary
 - ZenoFit is an active-break movement & posture wellness game, NOT a medical or therapeutic device. Never add clinical diagnosis, pain-treatment, or optical strain-cure claims in UI copy, code, or docs.

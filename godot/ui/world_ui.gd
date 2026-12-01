@@ -107,6 +107,8 @@ func _ensure_3d_panels() -> void:
 	var dot_mesh := SphereMesh.new()
 	dot_mesh.radius = 0.012
 	dot_mesh.height = 0.024
+	dot_mesh.radial_segments = 12
+	dot_mesh.rings = 8
 	_pointer_dot.mesh = dot_mesh
 	var dot_mat := StandardMaterial3D.new()
 	dot_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
