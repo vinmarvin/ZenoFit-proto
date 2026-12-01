@@ -232,7 +232,7 @@ func _strike_board(hand: int, is_solid: bool) -> void:
 	_tempo().record_target_outcome(true)
 	_play_haptic("play_haptic_solid_strike" if is_solid else "play_haptic_light_strike", hand)
 	var break_lbl := ZenoI18n.pick("Solid Break!", "Patahan Kuat!") if is_solid else ZenoI18n.pick("Clean Break!", "Patahan Rapi!")
-	status_hint = "%s +%d" % [break_lbl, int(res["combo_points"])]
+	status_hint = _format_hit_status(break_lbl, res)
 	if _active_board != null:
 		_active_board.trigger_break()
 		if not _active_board.is_inside_tree():

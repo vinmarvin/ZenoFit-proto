@@ -27,6 +27,7 @@ var _live_bottom_cue_lbl: Label = null
 var _last_built_state: int = -1
 var _last_built_cal_step: int = -1
 var _last_built_pause_reason: int = -1
+var _last_built_workout_mode: int = -1
 
 # Desktop-only helper bar (strictly hidden in VR)
 var _canvas_layer: CanvasLayer
@@ -209,6 +210,7 @@ func _rebuild_all_panels(cal_ctrl: CalibrationController = null) -> void:
 	var state := gf.current_state
 	_last_built_state = state
 	_last_built_pause_reason = gf.current_pause_reason
+	_last_built_workout_mode = gf.workout_mode
 	if cal_ctrl != null:
 		_last_built_cal_step = cal_ctrl.current_step
 
@@ -405,9 +407,9 @@ func _build_main_panel(state: int, cal_ctrl: CalibrationController) -> void:
 			right_col.add_theme_constant_override("separation", 12)
 
 			var hero_btn := _btn_primary(ZenoI18n.pick(
-				"Start Quick Break  •  3 Min Mix\nBalanced 5-round upper-body flow",
-				"Mulai Quick Break  •  3 Menit\n5 ronde seimbang tubuh bagian atas"
-			), func(): gf.start_quick_break(), 21, 96.0)
+				"Start Quick Break  •  Mixed Flow\nBalanced upper-body mix (Standard or Endless)",
+				"Mulai Quick Break  •  Campuran\n5 ronde seimbang atau Endless tanpa skor"
+			), func(): gf.open_mode_select_for_quick_break(), 21, 96.0)
 			right_col.add_child(hero_btn)
 
 			var grid := GridContainer.new()
@@ -521,7 +523,7 @@ func _build_main_panel(state: int, cal_ctrl: CalibrationController) -> void:
 			meta_row.add_child(DojoPanel3D.make_metric_tile(
 				ZenoI18n.pick("GOAL", "TARGET"),
 				ZenoEnums.get_round_goal_label(ex, false),
-				ZenoEnums.get_input_mode_name(input_mode)
+				ZenoI18n.pick("%s  •  Standard / Endless", "%s  •  Standar / Endless") % ZenoEnums.get_input_mode_name(input_mode)
 			))
 			meta_row.add_child(DojoPanel3D.make_metric_tile(
 				ZenoI18n.pick("COMFORT", "KENYAMANAN"),
@@ -539,8 +541,94 @@ func _build_main_panel(state: int, cal_ctrl: CalibrationController) -> void:
 			var sp_r := Control.new()
 			sp_r.size_flags_vertical = Control.SIZE_EXPAND_FILL
 			right_col.add_child(sp_r)
-			right_col.add_child(_btn_primary(ZenoI18n.pick("Start Exercise  >", "Mulai Latihan  >"), func(): gf.start_single_exercise(ex), 21, 56.0))
+			right_col.add_child(_btn_primary(ZenoI18n.pick("Start Exercise  >", "Mulai Latihan  >"), func(): gf.open_mode_select_for_exercise(ex), 21, 56.0))
 			cols.add_child(right_col)
+
+		ZenoEnums.AppState.MODE_SELECT:
+			var mode_sub := ZenoI18n.pick(
+				"Quick Break Mix  •  Balanced upper-body flow",
+				"Campuran Quick Break  •  Gerakan tubuh atas seimbang"
+			) if gf.is_quick_break_mode else (
+				"%s  •  %s" % [ZenoEnums.get_exercise_title(gf.selected_exercise_id), ZenoEnums.get_exercise_area(gf.selected_exercise_id)]
+			)
+			box.add_child(_build_header_bar(
+				ZenoI18n.pick("BEFORE YOU START", "SEBELUM MULAI"),
+				ZenoI18n.pick("Choose Workout Mode", "Pilih Mode Latihan"),
+				mode_sub,
+				true, func(): gf.close_mode_select()
+			))
+
+			var mode_cols := HBoxContainer.new()
+			mode_cols.size_flags_vertical = Control.SIZE_EXPAND_FILL
+			mode_cols.add_theme_constant_override("separation", 20)
+			box.add_child(mode_cols)
+
+			# Left Card: Standard Workout (Scored & Goal-based)
+			var std_card := DojoPanel3D.make_card_panel(DojoPanel3D.COL_CARD_BG, DojoPanel3D.COL_CARD_BORDER, 22, 20)
+			std_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			std_card.size_flags_vertical = Control.SIZE_EXPAND_FILL
+			var svb := VBoxContainer.new()
+			svb.add_theme_constant_override("separation", 12)
+			std_card.add_child(svb)
+			var std_badge := DojoPanel3D.make_pill_badge(ZenoI18n.pick("STANDARD  •  SCORED", "STANDAR  •  DENGAN SKOR"))
+			std_badge.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+			svb.add_child(std_badge)
+			svb.add_child(DojoPanel3D.make_label(ZenoI18n.pick("Standard Workout", "Latihan Standar"), 28, DojoPanel3D.COL_TEXT_MAIN))
+			var std_goal := ZenoI18n.pick("5 Rounds", "5 Ronde") if gf.is_quick_break_mode else ZenoEnums.get_round_goal_label(gf.selected_exercise_id, false)
+			var std_desc := ZenoI18n.pick(
+				"Structured 5-round active break. Score, combo streak, accuracy rank, and Personal Best are recorded.",
+				"Sesi terstruktur 5 ronde seimbang. Skor, kombo, peringkat akurasi, dan Rekor Terbaik dihitung penuh."
+			) if gf.is_quick_break_mode else (
+				ZenoI18n.pick(
+					"Complete the target goal (%s). Score, combo streak, accuracy rank, and Personal Best are recorded.",
+					"Selesaikan target latihan (%s). Skor, kombo, peringkat akurasi, dan Rekor Terbaik dihitung penuh."
+				) % std_goal
+			)
+			svb.add_child(DojoPanel3D.make_label(std_desc, 17, DojoPanel3D.COL_TEXT_MUTED))
+			svb.add_child(DojoPanel3D.make_metric_tile(
+				ZenoI18n.pick("SESSION TARGET", "TARGET SESI"),
+				std_goal,
+				ZenoI18n.pick("Score & Personal Best ON", "Skor & Rekor Terbaik AKTIF")
+			))
+			var sp_std := Control.new()
+			sp_std.size_flags_vertical = Control.SIZE_EXPAND_FILL
+			svb.add_child(sp_std)
+			svb.add_child(_btn_primary(
+				ZenoI18n.pick("Start Standard  >", "Mulai Latihan Standar  >"),
+				func(): gf.start_selected_workout(ZenoEnums.WorkoutMode.STANDARD),
+				20, 56.0
+			))
+			mode_cols.add_child(std_card)
+
+			# Right Card: Endless Workout (Runs until paused, zero score counted)
+			var end_card := DojoPanel3D.make_card_panel(Color(0.10, 0.17, 0.15, 0.88), DojoPanel3D.COL_ACCENT_TEAL, 22, 20)
+			end_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			end_card.size_flags_vertical = Control.SIZE_EXPAND_FILL
+			var evb := VBoxContainer.new()
+			evb.add_theme_constant_override("separation", 12)
+			end_card.add_child(evb)
+			var end_badge := DojoPanel3D.make_pill_badge(ZenoI18n.pick("ENDLESS  •  NO SCORE", "ENDLESS  •  TANPA SKOR"))
+			end_badge.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+			evb.add_child(end_badge)
+			evb.add_child(DojoPanel3D.make_label(ZenoI18n.pick("Endless Workout", "Latihan Endless"), 28, DojoPanel3D.COL_TEXT_MAIN))
+			evb.add_child(DojoPanel3D.make_label(ZenoI18n.pick(
+				"Workout keeps running continuously until you pause. Zero score, rank, or Personal Best will be counted.",
+				"Latihan tetap berjalan terus sampai kamu jeda (pause). Tidak akan terhitung skor atau peringkat apa pun."
+			), 17, DojoPanel3D.COL_TEXT_MUTED))
+			evb.add_child(DojoPanel3D.make_metric_tile(
+				ZenoI18n.pick("DURATION & SCORING", "DURASI & SKOR"),
+				ZenoI18n.pick("Until Paused", "Sampai Dijeda"),
+				ZenoI18n.pick("No score counted", "Tanpa perhitungan skor")
+			))
+			var sp_end := Control.new()
+			sp_end.size_flags_vertical = Control.SIZE_EXPAND_FILL
+			evb.add_child(sp_end)
+			evb.add_child(_btn_secondary(
+				ZenoI18n.pick("Start Endless  >", "Mulai Latihan Endless  >"),
+				func(): gf.start_selected_workout(ZenoEnums.WorkoutMode.ENDLESS),
+				true, 20, 56.0
+			))
+			mode_cols.add_child(end_card)
 
 		ZenoEnums.AppState.CALIBRATION:
 			var step_idx := cal_ctrl.get_step_index() if cal_ctrl != null else 1
@@ -588,7 +676,9 @@ func _build_main_panel(state: int, cal_ctrl: CalibrationController) -> void:
 			info_col.add_child(_live_sub_lbl)
 			top_row.add_child(info_col)
 
-			_live_score_lbl = DojoPanel3D.make_label(ZenoI18n.pick("SCORE  0", "SKOR  0"), 24, DojoPanel3D.COL_TEXT_MAIN, HORIZONTAL_ALIGNMENT_CENTER)
+			var init_score_txt := ZenoI18n.pick("ENDLESS  •  NO SCORE", "ENDLESS  •  TANPA SKOR") if gf.is_endless_mode() else ZenoI18n.pick("SCORE  0", "SKOR  0")
+			var init_score_col := DojoPanel3D.COL_ACCENT_TEAL if gf.is_endless_mode() else DojoPanel3D.COL_TEXT_MAIN
+			_live_score_lbl = DojoPanel3D.make_label(init_score_txt, 20 if gf.is_endless_mode() else 24, init_score_col, HORIZONTAL_ALIGNMENT_CENTER)
 			_live_score_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
 			_live_score_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 			_live_score_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -614,8 +704,11 @@ func _build_main_panel(state: int, cal_ctrl: CalibrationController) -> void:
 			box.add_child(_live_progress)
 
 		ZenoEnums.AppState.PAUSED:
+			var endless_paused := gf.is_endless_mode()
 			var badge_center := CenterContainer.new()
-			badge_center.add_child(DojoPanel3D.make_pill_badge(ZenoI18n.pick("SESSION PAUSED", "SESI DIJEDA")))
+			badge_center.add_child(DojoPanel3D.make_pill_badge(
+				ZenoI18n.pick("ENDLESS PAUSED", "ENDLESS DIJEDA") if endless_paused else ZenoI18n.pick("SESSION PAUSED", "SESI DIJEDA")
+			))
 			box.add_child(badge_center)
 
 			_live_title_lbl = DojoPanel3D.make_label(ZenoI18n.pick("Take your time.", "Santai saja."), 36, DojoPanel3D.COL_TEXT_MAIN, HORIZONTAL_ALIGNMENT_CENTER)
@@ -628,72 +721,124 @@ func _build_main_panel(state: int, cal_ctrl: CalibrationController) -> void:
 			box.add_child(_live_sub_lbl)
 
 			var ex := gf.get_current_exercise_id()
-			var round_sub := (
-				ZenoI18n.pick("Round %d of %d", "Ronde %d dari %d") % [gf.current_round_index + 1, maxi(1, gf.session_lineup.size())]
-			) if gf.is_quick_break_mode else ZenoEnums.get_exercise_area(ex)
+			var round_sub := ""
+			if gf.is_quick_break_mode:
+				round_sub = (
+					ZenoI18n.pick("Endless Mix  •  Round %d", "Campuran Endless  •  Ronde %d") % (gf.current_round_index + 1)
+				) if endless_paused else (
+					ZenoI18n.pick("Round %d of %d", "Ronde %d dari %d") % [gf.current_round_index + 1, maxi(1, gf.session_lineup.size())]
+				)
+			else:
+				round_sub = ZenoEnums.get_exercise_area(ex)
 			var metrics := HBoxContainer.new()
 			metrics.add_theme_constant_override("separation", 12)
 			metrics.add_child(DojoPanel3D.make_metric_tile(ZenoI18n.pick("EXERCISE", "LATIHAN"), ZenoEnums.get_exercise_title(ex), round_sub))
-			if _round_mechanic != null and _round_mechanic.is_rep_based():
-				var rp := _round_mechanic.get_rep_progress()
-				metrics.add_child(DojoPanel3D.make_metric_tile(ZenoI18n.pick("REPS DONE", "REPETISI"), "%d / %d" % [rp.x, rp.y], ZenoEnums.get_input_mode_name(gf.active_input_mode)))
+			if endless_paused:
+				var rep_sub := (
+					ZenoI18n.pick("%d reps  •  %s", "%d rep  •  %s") % [_round_mechanic.reps_done, ZenoEnums.get_input_mode_name(gf.active_input_mode)]
+				) if (_round_mechanic != null and _round_mechanic.reps_done > 0) else ZenoEnums.get_input_mode_name(gf.active_input_mode)
+				metrics.add_child(DojoPanel3D.make_metric_tile(ZenoI18n.pick("TIME ACTIVE", "DURASI AKTIF"), _format_mm_ss(gf.session_elapsed_s), rep_sub))
+				metrics.add_child(DojoPanel3D.make_metric_tile(
+					ZenoI18n.pick("SCORE", "SKOR"),
+					ZenoI18n.pick("No Score", "Tanpa Skor"),
+					ZenoI18n.pick("Endless mode", "Mode Endless")
+				))
 			else:
-				metrics.add_child(DojoPanel3D.make_metric_tile(ZenoI18n.pick("TIME LEFT", "SISA WAKTU"), _format_mm_ss(gf.round_timer_s), ZenoEnums.get_input_mode_name(gf.active_input_mode)))
-			metrics.add_child(DojoPanel3D.make_metric_tile(
-				ZenoI18n.pick("CURRENT SCORE", "SKOR SAAT INI"),
-				"%d" % gf.round_tracker.combo_total_score,
-				ZenoI18n.pick("%d hits  •  %dx streak", "%d hit  •  %dx kombo") % [gf.round_tracker.hits, gf.round_tracker.streak]
-			))
+				if _round_mechanic != null and _round_mechanic.is_rep_based():
+					var rp := _round_mechanic.get_rep_progress()
+					metrics.add_child(DojoPanel3D.make_metric_tile(ZenoI18n.pick("REPS DONE", "REPETISI"), "%d / %d" % [rp.x, rp.y], ZenoEnums.get_input_mode_name(gf.active_input_mode)))
+				else:
+					metrics.add_child(DojoPanel3D.make_metric_tile(ZenoI18n.pick("TIME LEFT", "SISA WAKTU"), _format_mm_ss(gf.round_timer_s), ZenoEnums.get_input_mode_name(gf.active_input_mode)))
+				metrics.add_child(DojoPanel3D.make_metric_tile(
+					ZenoI18n.pick("CURRENT SCORE", "SKOR SAAT INI"),
+					"%d" % gf.round_tracker.combo_total_score,
+					ZenoI18n.pick("%d hits  •  %dx streak", "%d hit  •  %dx kombo") % [gf.round_tracker.hits, gf.round_tracker.streak]
+				))
 			box.add_child(metrics)
 
+			var resume_h := 52.0 if endless_paused else 60.0
+			var grid_h := 46.0 if endless_paused else 50.0
 			if gf.current_pause_reason == ZenoEnums.PauseReason.INPUT_LOST:
-				box.add_child(_btn_primary(ZenoI18n.pick("Switch Input Mode & Resume", "Ganti Mode Input & Lanjut"), func(): gf.switch_input_mode_and_resume(), 21, 60.0))
+				box.add_child(_btn_primary(ZenoI18n.pick("Switch Input Mode & Resume", "Ganti Mode Input & Lanjut"), func(): gf.switch_input_mode_and_resume(), 20 if endless_paused else 21, resume_h))
 			else:
-				box.add_child(_btn_primary(ZenoI18n.pick("Resume Workout", "Lanjutkan Latihan"), func(): gf.request_resume_with_countdown(), 21, 60.0))
+				box.add_child(_btn_primary(ZenoI18n.pick("Resume Workout", "Lanjutkan Latihan"), func(): gf.request_resume_with_countdown(), 20 if endless_paused else 21, resume_h))
+
+			if endless_paused:
+				box.add_child(_btn_secondary(
+					ZenoI18n.pick("Finish Endless Workout", "Akhiri Latihan Endless"),
+					func(): gf.finish_session_to_results(),
+					true, 18, 46.0
+				))
 
 			var grid := GridContainer.new()
 			grid.columns = 2
 			grid.add_theme_constant_override("h_separation", 12)
-			grid.add_theme_constant_override("v_separation", 12)
-			grid.add_child(_btn_secondary(ZenoI18n.pick("Restart Exercise", "Ulangi Latihan"), func(): gf.begin_session(), false, 18, 50.0))
-			grid.add_child(_btn_secondary(ZenoI18n.pick("Settings", "Pengaturan"), func(): gf.open_settings(ZenoEnums.AppState.PAUSED), false, 18, 50.0))
-			grid.add_child(_btn_secondary(ZenoI18n.pick("Recenter View", "Pusatkan Ulang"), func(): request_recenter_view.emit(), false, 18, 50.0))
-			grid.add_child(_btn_secondary(ZenoI18n.pick("Main Menu", "Menu Utama"), func(): gf.return_to_main_menu(), false, 18, 50.0))
+			grid.add_theme_constant_override("v_separation", 10 if endless_paused else 12)
+			grid.add_child(_btn_secondary(ZenoI18n.pick("Restart Exercise", "Ulangi Latihan"), func(): gf.begin_session(), false, 18, grid_h))
+			grid.add_child(_btn_secondary(ZenoI18n.pick("Settings", "Pengaturan"), func(): gf.open_settings(ZenoEnums.AppState.PAUSED), false, 18, grid_h))
+			grid.add_child(_btn_secondary(ZenoI18n.pick("Recenter View", "Pusatkan Ulang"), func(): request_recenter_view.emit(), false, 18, grid_h))
+			grid.add_child(_btn_secondary(ZenoI18n.pick("Main Menu", "Menu Utama"), func(): gf.return_to_main_menu(), false, 18, grid_h))
 			box.add_child(grid)
 
 			var psp := Control.new()
 			psp.size_flags_vertical = Control.SIZE_EXPAND_FILL
 			box.add_child(psp)
-			box.add_child(_btn_destructive(ZenoI18n.pick("Exit Experience", "Keluar"), func(): gf.request_exit_confirm(), 18, 48.0))
+			box.add_child(_btn_destructive(ZenoI18n.pick("Exit Experience", "Keluar"), func(): gf.request_exit_confirm(), 18, 44.0 if endless_paused else 48.0))
 
 		ZenoEnums.AppState.RESULTS:
-			box.add_child(DojoPanel3D.make_section_eyebrow(ZenoI18n.pick("SESSION COMPLETE", "SESI SELESAI")))
-			var pb_tag := ZenoI18n.pick("  •  New Personal Best!", "  •  Rekor Baru!") if gf.is_new_personal_best else ""
-			box.add_child(DojoPanel3D.make_label(ZenoI18n.pick("Nice work.%s", "Kerja bagus.%s") % pb_tag, 38, DojoPanel3D.COL_TEXT_MAIN))
 			var done_target := ZenoI18n.pick("your Quick Break mix", "sesi Quick Break") if gf.is_quick_break_mode else ZenoEnums.get_exercise_title(gf.selected_exercise_id)
-			box.add_child(DojoPanel3D.make_label(
-				ZenoI18n.pick("You completed %s.", "Kamu menyelesaikan %s.") % done_target,
-				18, DojoPanel3D.COL_TEXT_MUTED
-			))
+			if gf.is_endless_mode():
+				box.add_child(DojoPanel3D.make_section_eyebrow(ZenoI18n.pick("ENDLESS SESSION ENDED", "LATIHAN ENDLESS SELESAI")))
+				box.add_child(DojoPanel3D.make_label(ZenoI18n.pick("Nice breather.", "Latihan selesai."), 38, DojoPanel3D.COL_TEXT_MAIN))
+				box.add_child(DojoPanel3D.make_label(
+					ZenoI18n.pick("You finished Endless %s.", "Kamu mengakhiri sesi Endless %s.") % done_target,
+					18, DojoPanel3D.COL_TEXT_MUTED
+				))
+				var metrics_endless := HBoxContainer.new()
+				metrics_endless.add_theme_constant_override("separation", 14)
+				metrics_endless.add_child(DojoPanel3D.make_metric_tile(
+					ZenoI18n.pick("SCORE", "SKOR"),
+					ZenoI18n.pick("No Score", "Tanpa Skor"),
+					ZenoI18n.pick("Not counted in Endless", "Tidak dihitung di Endless")
+				))
+				metrics_endless.add_child(DojoPanel3D.make_metric_tile(
+					ZenoI18n.pick("SESSION TIME", "DURASI SESI"),
+					_format_mm_ss(gf.session_elapsed_s),
+					ZenoI18n.pick("%s Mode", "Mode %s") % ZenoEnums.get_input_mode_name(gf.active_input_mode)
+				))
+				metrics_endless.add_child(DojoPanel3D.make_metric_tile(
+					ZenoI18n.pick("WORKOUT MODE", "MODE LATIHAN"),
+					"Endless",
+					ZenoI18n.pick("Unranked free flow", "Latihan bebas tanpa peringkat")
+				))
+				box.add_child(metrics_endless)
+			else:
+				box.add_child(DojoPanel3D.make_section_eyebrow(ZenoI18n.pick("SESSION COMPLETE", "SESI SELESAI")))
+				var pb_tag := ZenoI18n.pick("  •  New Personal Best!", "  •  Rekor Baru!") if gf.is_new_personal_best else ""
+				box.add_child(DojoPanel3D.make_label(ZenoI18n.pick("Nice work.%s", "Kerja bagus.%s") % pb_tag, 38, DojoPanel3D.COL_TEXT_MAIN))
+				box.add_child(DojoPanel3D.make_label(
+					ZenoI18n.pick("You completed %s.", "Kamu menyelesaikan %s.") % done_target,
+					18, DojoPanel3D.COL_TEXT_MUTED
+				))
 
-			var metrics := HBoxContainer.new()
-			metrics.add_theme_constant_override("separation", 14)
-			metrics.add_child(DojoPanel3D.make_metric_tile(
-				ZenoI18n.pick("SCORE", "SKOR"),
-				"%d" % gf.session_score,
-				ZenoI18n.pick("Best: %d", "Terbaik: %d") % gf.personal_best_score
-			))
-			metrics.add_child(DojoPanel3D.make_metric_tile(
-				ZenoI18n.pick("SESSION TIME", "DURASI SESI"),
-				_format_mm_ss(gf.session_elapsed_s),
-				ZenoI18n.pick("%s Mode", "Mode %s") % ZenoEnums.get_input_mode_name(gf.active_input_mode)
-			))
-			metrics.add_child(DojoPanel3D.make_metric_tile(
-				ZenoI18n.pick("ACCURACY & RANK", "AKURASI & PERINGKAT"),
-				"%.0f%%  (%s)" % [gf.round_tracker.get_accuracy_percent(), gf.last_session_rank],
-				ZenoI18n.pick("%d hits  •  %d max streak", "%d hit  •  kombo maks %d") % [gf.round_tracker.hits, gf.round_tracker.max_streak]
-			))
-			box.add_child(metrics)
+				var metrics := HBoxContainer.new()
+				metrics.add_theme_constant_override("separation", 14)
+				metrics.add_child(DojoPanel3D.make_metric_tile(
+					ZenoI18n.pick("SCORE", "SKOR"),
+					"%d" % gf.session_score,
+					ZenoI18n.pick("Best: %d", "Terbaik: %d") % gf.personal_best_score
+				))
+				metrics.add_child(DojoPanel3D.make_metric_tile(
+					ZenoI18n.pick("SESSION TIME", "DURASI SESI"),
+					_format_mm_ss(gf.session_elapsed_s),
+					ZenoI18n.pick("%s Mode", "Mode %s") % ZenoEnums.get_input_mode_name(gf.active_input_mode)
+				))
+				metrics.add_child(DojoPanel3D.make_metric_tile(
+					ZenoI18n.pick("ACCURACY & RANK", "AKURASI & PERINGKAT"),
+					"%.0f%%  (%s)" % [gf.round_tracker.get_accuracy_percent(), gf.last_session_rank],
+					ZenoI18n.pick("%d hits  •  %d max streak", "%d hit  •  kombo maks %d") % [gf.round_tracker.hits, gf.round_tracker.max_streak]
+				))
+				box.add_child(metrics)
 
 			var loc_areas := gf.get_localized_covered_areas()
 			var areas_str := ", ".join(loc_areas) if not loc_areas.is_empty() else ZenoI18n.pick("Upper Body", "Tubuh Bagian Atas")
@@ -1104,6 +1249,7 @@ func update_ui_display(
 
 	var cal_step := calibration_ctrl.current_step if calibration_ctrl != null else -1
 	if _last_built_state != gf.current_state \
+		or _last_built_workout_mode != gf.workout_mode \
 		or (gf.current_state == ZenoEnums.AppState.CALIBRATION and _last_built_cal_step != cal_step) \
 		or (gf.current_state == ZenoEnums.AppState.PAUSED and _last_built_pause_reason != gf.current_pause_reason):
 		_rebuild_all_panels(calibration_ctrl)
@@ -1148,7 +1294,18 @@ func update_ui_display(
 			if _live_title_lbl != null:
 				_live_title_lbl.text = ZenoI18n.pick("%s  •  Get Ready", "%s  •  Bersiap") % ZenoEnums.get_exercise_title(ex)
 			if _live_sub_lbl != null:
-				_live_sub_lbl.text = ZenoI18n.pick("Round %d of %d", "Ronde %d dari %d") % [gf.current_round_index + 1, gf.session_lineup.size()] if gf.is_quick_break_mode else ZenoEnums.get_exercise_area(ex)
+				if gf.is_quick_break_mode:
+					_live_sub_lbl.text = (
+						ZenoI18n.pick("Endless Mix  •  Round %d", "Campuran Endless  •  Ronde %d") % (gf.current_round_index + 1)
+					) if gf.is_endless_mode() else (
+						ZenoI18n.pick("Round %d of %d", "Ronde %d dari %d") % [gf.current_round_index + 1, gf.session_lineup.size()]
+					)
+				else:
+					_live_sub_lbl.text = (
+						ZenoI18n.pick("Endless  •  %s", "Endless  •  %s") % ZenoEnums.get_exercise_area(ex)
+					) if gf.is_endless_mode() else ZenoEnums.get_exercise_area(ex)
+			if _live_score_lbl != null:
+				_live_score_lbl.text = ZenoI18n.pick("ENDLESS  •  NO SCORE", "ENDLESS  •  TANPA SKOR") if gf.is_endless_mode() else (ZenoI18n.pick("SCORE  %d", "SKOR  %d") % gf.round_tracker.combo_total_score)
 			if _live_timer_lbl != null:
 				_live_timer_lbl.text = ZenoI18n.pick("%.0f s", "%.0f dtk") % ceilf(maxf(0.0, gf.round_timer_s))
 			if _live_progress != null:
@@ -1159,21 +1316,41 @@ func update_ui_display(
 		ZenoEnums.AppState.ROUND_PLAY:
 			var ex := gf.get_current_exercise_id()
 			var total_play := gf.get_active_round_play_seconds()
+			var single_endless := gf.is_endless_mode() and not gf.is_quick_break_mode
 			if _live_title_lbl != null:
 				_live_title_lbl.text = ZenoEnums.get_exercise_title(ex)
 			if _live_sub_lbl != null:
 				var set_txt := ""
 				if active_mechanic != null and active_mechanic.is_rep_based():
 					set_txt = active_mechanic.get_set_display_text()
+				var round_prefix := (
+					ZenoI18n.pick("Endless R%d", "Endless R%d") % (gf.current_round_index + 1)
+				) if gf.is_endless_mode() else (
+					ZenoI18n.pick("Round %d of %d", "Ronde %d dari %d") % [gf.current_round_index + 1, gf.session_lineup.size()]
+				)
 				if not set_txt.is_empty():
-					_live_sub_lbl.text = (ZenoI18n.pick("Round %d of %d  •  %s", "Ronde %d dari %d  •  %s") % [gf.current_round_index + 1, gf.session_lineup.size(), set_txt]) if gf.is_quick_break_mode else set_txt
+					_live_sub_lbl.text = ("%s  •  %s" % [round_prefix, set_txt]) if gf.is_quick_break_mode else set_txt
+				elif gf.is_quick_break_mode:
+					_live_sub_lbl.text = "%s  •  %s" % [round_prefix, ZenoEnums.get_exercise_area(ex)]
 				else:
-					_live_sub_lbl.text = ZenoI18n.pick("Round %d of %d  •  %s", "Ronde %d dari %d  •  %s") % [gf.current_round_index + 1, gf.session_lineup.size(), ZenoEnums.get_exercise_area(ex)] if gf.is_quick_break_mode else ZenoEnums.get_exercise_area(ex)
+					_live_sub_lbl.text = (ZenoI18n.pick("Endless  •  %s", "Endless  •  %s") % ZenoEnums.get_exercise_area(ex)) if gf.is_endless_mode() else ZenoEnums.get_exercise_area(ex)
 			if _live_score_lbl != null:
-				var streak_str := "  (x%d)" % gf.round_tracker.streak if gf.round_tracker.streak >= 2 else ""
-				_live_score_lbl.text = ZenoI18n.pick("SCORE  %d%s", "SKOR  %d%s") % [gf.round_tracker.combo_total_score, streak_str]
+				if gf.is_endless_mode():
+					_live_score_lbl.text = ZenoI18n.pick("ENDLESS  •  NO SCORE", "ENDLESS  •  TANPA SKOR")
+				else:
+					var streak_str := "  (x%d)" % gf.round_tracker.streak if gf.round_tracker.streak >= 2 else ""
+					_live_score_lbl.text = ZenoI18n.pick("SCORE  %d%s", "SKOR  %d%s") % [gf.round_tracker.combo_total_score, streak_str]
 			var rep_based := active_mechanic != null and active_mechanic.is_rep_based()
-			if rep_based:
+			if single_endless:
+				if _live_timer_lbl != null:
+					_live_timer_lbl.text = _format_mm_ss(gf.session_elapsed_s)
+				if _live_progress != null:
+					if active_mechanic != null and active_mechanic.has_two_set_completion():
+						var rp_end := active_mechanic.get_rep_progress()
+						_live_progress.value = clampf(float(rp_end.x) / maxf(1.0, float(rp_end.y)) * 100.0, 0.0, 100.0)
+					else:
+						_live_progress.value = 100.0
+			elif rep_based:
 				# Set/rep rounds have no clock: show reps done instead of a countdown.
 				var rp := active_mechanic.get_rep_progress()
 				if _live_timer_lbl != null:
@@ -1192,7 +1369,7 @@ func update_ui_display(
 			if _live_title_lbl != null:
 				_live_title_lbl.text = ZenoI18n.pick("Round Complete", "Ronde Selesai")
 			if _live_score_lbl != null:
-				_live_score_lbl.text = ZenoI18n.pick("SCORE  %d", "SKOR  %d") % gf.round_tracker.combo_total_score
+				_live_score_lbl.text = ZenoI18n.pick("ENDLESS  •  NO SCORE", "ENDLESS  •  TANPA SKOR") if gf.is_endless_mode() else (ZenoI18n.pick("SCORE  %d", "SKOR  %d") % gf.round_tracker.combo_total_score)
 			if _live_timer_lbl != null:
 				_live_timer_lbl.text = ZenoI18n.pick("Done", "Selesai")
 			if _live_progress != null:

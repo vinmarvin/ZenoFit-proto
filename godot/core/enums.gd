@@ -17,7 +17,13 @@ enum AppState {
 	SETTINGS,
 	TUTORIAL,
 	CREDITS,
-	EXIT_CONFIRM
+	EXIT_CONFIRM,
+	MODE_SELECT
+}
+
+enum WorkoutMode {
+	STANDARD = 0,
+	ENDLESS = 1
 }
 
 enum ExerciseId {
@@ -403,6 +409,11 @@ static func get_input_mode_name(mode: int) -> String:
 		InputMode.CONTROLLER: return ZenoI18n.pick("Controllers", "Kontroler")
 		InputMode.HAND_TRACKING: return ZenoI18n.pick("Hand Tracking", "Pelacakan Tangan")
 		_: return ZenoI18n.pick("Controllers", "Kontroler")
+
+static func get_workout_mode_name(mode: int) -> String:
+	match mode:
+		WorkoutMode.ENDLESS: return ZenoI18n.pick("Endless", "Endless")
+		_: return ZenoI18n.pick("Standard", "Standar")
 
 # ==============================================================================
 # Round pacing: timed vs. rep/set-based

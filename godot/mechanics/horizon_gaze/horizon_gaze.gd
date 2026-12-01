@@ -201,7 +201,7 @@ func update_mechanic(
 		var res := _record_hit_and_notify(ZenoEnums.Hand.RIGHT, 0.6, 2.0, _smooth_all_the_way, bonus)
 		_play_haptic("play_haptic_light_touch", ZenoEnums.Hand.RIGHT)
 		spawn_hit_vfx(_target_pos_spec, WARM_LANTERN_COL)
-		status_hint = ZenoI18n.pick("Smooth focus! +%d", "Fokus halus! +%d") % int(res["combo_points"])
+		status_hint = _format_hit_status(ZenoI18n.pick("Smooth focus!", "Fokus halus!"), res)
 		_count_rep()
 		_retire_node(_target_node)
 		_target_node = null
@@ -229,7 +229,7 @@ func simulate_auto_action() -> void:
 	if _target_node == null:
 		_spawn_lantern()
 	var res := _record_hit_and_notify(ZenoEnums.Hand.RIGHT, 0.6, 2.0, true, 15)
-	status_hint = ZenoI18n.pick("Smooth focus! +%d", "Fokus halus! +%d") % int(res["combo_points"])
+	status_hint = _format_hit_status(ZenoI18n.pick("Smooth focus!", "Fokus halus!"), res)
 	_count_rep()
 	if _target_node != null:
 		_retire_node(_target_node)

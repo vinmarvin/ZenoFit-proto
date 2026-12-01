@@ -194,7 +194,7 @@ func update_mechanic(
 		var dir_lbl := ZenoI18n.pick("outward", "ke luar") if _outward_sweep else ZenoI18n.pick("inward", "ke dalam")
 		status_hint = ZenoI18n.pick("Switch direction — circle smoothly %s!", "Ganti arah — putar halus %s!") % dir_lbl
 
-	_guide_phase += dt * preset.orbit_cadence_hz * TAU
+	_guide_phase = fmod(_guide_phase + dt * preset.orbit_cadence_hz * TAU, TAU)
 	_update_sparks()
 
 	var min_r := maxf(0.10, preset.orbit_radius_m * 0.55)
@@ -248,7 +248,7 @@ func _complete_circle() -> void:
 	_play_haptic("play_haptic_light_touch", ZenoEnums.Hand.RIGHT)
 	spawn_hit_vfx(_center_l_spec if hand_mode == ZenoEnums.HandMode.LEFT_ONLY else _center_r_spec, SPARK_COL)
 	var dir_lbl := ZenoI18n.pick("outward", "ke luar") if _outward_sweep else ZenoI18n.pick("inward", "ke dalam")
-	status_hint = ZenoI18n.pick("Smooth %s circle! +%d", "Putaran %s halus! +%d") % [dir_lbl, int(res["combo_points"])]
+	status_hint = _format_hit_status(ZenoI18n.pick("Smooth %s circle!", "Putaran %s halus!") % dir_lbl, res)
 	_loop_elapsed_s = 0.0
 
 func simulate_auto_action() -> void:

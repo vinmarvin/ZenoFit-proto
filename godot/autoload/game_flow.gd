@@ -48,6 +48,8 @@ var settings: Dictionary = {
 # Active session & UI flow state
 var selected_exercise_id: int = ZenoEnums.ExerciseId.BOARD_SMASH
 var is_quick_break_mode: bool = false
+var workout_mode: int = ZenoEnums.WorkoutMode.STANDARD
+var mode_select_return_state: int = ZenoEnums.AppState.MAIN_MENU
 var active_input_mode: int = ZenoEnums.InputMode.CONTROLLER
 var filter_category: int = ZenoEnums.ExerciseCategory.ALL
 var tutorial_step: int = 0
@@ -123,6 +125,9 @@ func get_current_exercise_id() -> int:
 	if current_round_index >= 0 and current_round_index < session_lineup.size():
 		return session_lineup[current_round_index]
 	return selected_exercise_id
+
+func is_endless_mode() -> bool:
+	return workout_mode == ZenoEnums.WorkoutMode.ENDLESS
 
 func adjust_hud_distance(delta_m: float) -> float:
 	var curr := float(settings.get("hud_distance_m", 1.65))
@@ -268,13 +273,39 @@ func on_calibration_finished(
 # Session & Round Lifecycle
 # ==============================================================================
 
-func start_single_exercise(exercise_id: int) -> void:
+func open_mode_select_for_quick_break() -> void:
+	is_quick_break_mode = true
+	mode_select_return_state = ZenoEnums.AppState.MAIN_MENU
+	_transition_to(ZenoEnums.AppState.MODE_SELECT)
+
+func open_mode_select_for_exercise(exercise_id: int) -> void:
 	selected_exercise_id = exercise_id
 	is_quick_break_mode = false
+	mode_select_return_state = ZenoEnums.AppState.EXERCISE_PREVIEW
+	var eb := _get_event_bus()
+	if eb != null:
+		eb.mascot_demo_requested.emit(exercise_id)
+	_transition_to(ZenoEnums.AppState.MODE_SELECT)
+
+func close_mode_select() -> void:
+	if mode_select_return_state == ZenoEnums.AppState.EXERCISE_PREVIEW:
+		open_exercise_preview(selected_exercise_id)
+	else:
+		_transition_to(ZenoEnums.AppState.MAIN_MENU)
+
+func start_selected_workout(mode: int) -> void:
+	workout_mode = ZenoEnums.WorkoutMode.ENDLESS if mode == ZenoEnums.WorkoutMode.ENDLESS else ZenoEnums.WorkoutMode.STANDARD
 	begin_session()
 
-func start_quick_break() -> void:
+func start_single_exercise(exercise_id: int, mode: int = ZenoEnums.WorkoutMode.STANDARD) -> void:
+	selected_exercise_id = exercise_id
+	is_quick_break_mode = false
+	workout_mode = ZenoEnums.WorkoutMode.ENDLESS if mode == ZenoEnums.WorkoutMode.ENDLESS else ZenoEnums.WorkoutMode.STANDARD
+	begin_session()
+
+func start_quick_break(mode: int = ZenoEnums.WorkoutMode.STANDARD) -> void:
 	is_quick_break_mode = true
+	workout_mode = ZenoEnums.WorkoutMode.ENDLESS if mode == ZenoEnums.WorkoutMode.ENDLESS else ZenoEnums.WorkoutMode.STANDARD
 	begin_session()
 
 func begin_session() -> void:
@@ -341,14 +372,17 @@ func advance_round_timer(dt: float) -> void:
 	if current_state == ZenoEnums.AppState.ROUND_INTRO:
 		round_timer_s -= dt
 		if round_timer_s <= 0.0:
-			round_timer_s = get_active_round_play_seconds()
+			round_timer_s = 0.0 if (is_endless_mode() and not is_quick_break_mode) else get_active_round_play_seconds()
 			_transition_to(ZenoEnums.AppState.ROUND_PLAY)
 			if eb != null:
 				eb.round_started.emit(current_round_index, get_current_exercise_id())
 
 	elif current_state == ZenoEnums.AppState.ROUND_PLAY:
 		session_elapsed_s += dt
-		if require_explicit_round_completion:
+		if is_endless_mode() and not is_quick_break_mode:
+			# Single-exercise Endless: no countdown or cap; workout runs continuously until paused.
+			round_timer_s = session_elapsed_s
+		elif require_explicit_round_completion:
 			# Rep/set-based round: no countdown, it ends when the mechanic reports completion.
 			rep_round_elapsed_s += dt
 			if rep_round_elapsed_s >= REP_ROUND_SAFETY_CAP_SECONDS:
@@ -367,8 +401,15 @@ func advance_round_timer(dt: float) -> void:
 	elif current_state == ZenoEnums.AppState.ROUND_OUTRO:
 		round_timer_s -= dt
 		if round_timer_s <= 0.0:
+			if is_endless_mode() and is_quick_break_mode and current_round_index + 1 >= session_lineup.size():
+				var last_ex := session_lineup[session_lineup.size() - 1] if not session_lineup.is_empty() else -1
+				var next_batch := SessionDraw.draw_endless_quick_break_batch(last_ex, previous_session_lineup)
+				previous_session_lineup = next_batch.duplicate()
+				session_lineup.append_array(next_batch)
 			if current_round_index + 1 < session_lineup.size():
 				_enter_round_intro(current_round_index + 1)
+			elif is_endless_mode():
+				_enter_round_intro(current_round_index)
 			else:
 				finish_session_to_results()
 
@@ -385,6 +426,14 @@ func complete_active_round() -> void:
 
 func _finish_current_round() -> void:
 	_reset_round_end_state()
+	if is_endless_mode():
+		session_score = 0
+		var eb_endless := _get_event_bus()
+		if eb_endless != null:
+			eb_endless.round_ended.emit(current_round_index, get_current_exercise_id(), 0)
+		round_timer_s = ROUND_OUTRO_SECONDS
+		_transition_to(ZenoEnums.AppState.ROUND_OUTRO)
+		return
 	var prev_sum := 0
 	for s in round_scores:
 		prev_sum += s
@@ -433,6 +482,14 @@ func finish_session_to_results() -> void:
 	var plat := _get_platform()
 	if plat != null:
 		plat.set_passthrough(false)
+	if is_endless_mode():
+		round_tracker.reset()
+		session_score = 0
+		last_session_rank = "-"
+		is_new_personal_best = false
+		personal_best_score = 0
+		_transition_to(ZenoEnums.AppState.RESULTS)
+		return
 	session_score = round_tracker.combo_total_score
 	var acc := round_tracker.get_accuracy_percent()
 	last_session_rank = ZenoScoring.compute_rank(acc)

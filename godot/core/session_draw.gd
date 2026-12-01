@@ -65,6 +65,47 @@ static func draw_quick_break_mix(
 
 	return _arrange_without_consecutive_level_b(selected, rng)
 
+## Draws the next 5-exercise batch for an Endless Quick Break stream while ensuring no duplicate
+## exercise and no consecutive Level B across the boundary from `last_exercise_id`.
+static func draw_endless_quick_break_batch(
+	last_exercise_id: int,
+	previous_lineup: Array[int] = [],
+	rng: RandomNumberGenerator = null
+) -> Array[int]:
+	if rng == null:
+		rng = RandomNumberGenerator.new()
+		rng.randomize()
+	var prev_was_b := last_exercise_id > 0 and ZenoEnums.get_exercise_safety_level(last_exercise_id) == ZenoEnums.SafetyLevel.LEVEL_B
+	var candidate: Array[int] = []
+	for _attempt in range(16):
+		candidate = draw_quick_break_mix(previous_lineup, rng)
+		if candidate.is_empty():
+			return candidate
+		var first_id := candidate[0]
+		var boundary_b := prev_was_b and ZenoEnums.get_exercise_safety_level(first_id) == ZenoEnums.SafetyLevel.LEVEL_B
+		if first_id != last_exercise_id and not boundary_b:
+			return candidate
+	# Deterministic fallback: swap index 0 with a safe Level A slot whose neighbors stay non-consecutive Level B.
+	for i in range(1, candidate.size()):
+		if candidate[i] == last_exercise_id:
+			continue
+		if prev_was_b and ZenoEnums.get_exercise_safety_level(candidate[i]) == ZenoEnums.SafetyLevel.LEVEL_B:
+			continue
+		var swapped: Array[int] = candidate.duplicate()
+		var tmp: int = swapped[0]
+		swapped[0] = swapped[i]
+		swapped[i] = tmp
+		if not _has_consecutive_level_b(swapped):
+			return swapped
+	return candidate
+
+static func _has_consecutive_level_b(lineup: Array[int]) -> bool:
+	for i in range(1, lineup.size()):
+		if ZenoEnums.get_exercise_safety_level(lineup[i]) == ZenoEnums.SafetyLevel.LEVEL_B \
+			and ZenoEnums.get_exercise_safety_level(lineup[i - 1]) == ZenoEnums.SafetyLevel.LEVEL_B:
+			return true
+	return false
+
 static func _weighted_pick(pool: Array[int], prev_seen: Array[int], rng: RandomNumberGenerator) -> int:
 	var weights: Array[float] = []
 	var total_w := 0.0

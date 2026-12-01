@@ -14,6 +14,7 @@ const TENSION_BASE_TOLERANCE_M: float = 0.12
 var current_set: int = 1
 var reps_in_set: int = 0
 var _in_set_transition: bool = false
+var _next_set: int = 2
 var _transition_timer_s: float = 0.0
 var _completed: bool = false
 
@@ -29,6 +30,8 @@ func has_two_set_completion() -> bool:
 	return true
 
 func is_exercise_completed() -> bool:
+	if is_unbounded_endless():
+		return false
 	return _completed
 
 func get_reps_per_set() -> int:
@@ -36,6 +39,8 @@ func get_reps_per_set() -> int:
 
 func get_rep_progress() -> Vector2i:
 	var per := get_reps_per_set()
+	if is_unbounded_endless():
+		return Vector2i(per if _in_set_transition else reps_in_set, per)
 	if _completed:
 		return Vector2i(per * 2, per * 2)
 	var done := reps_in_set if current_set == 1 else per + reps_in_set
@@ -44,13 +49,16 @@ func get_rep_progress() -> Vector2i:
 	return Vector2i(done, per * 2)
 
 func get_set_display_text() -> String:
-	if _completed:
+	if not is_unbounded_endless() and _completed:
 		return ZenoI18n.pick("Set 2 / 2  •  Complete!", "Set 2 / 2  •  Selesai!")
 	if _in_set_transition:
+		var done_set := 2 if _next_set == 1 else 1
 		return ZenoI18n.pick(
-			"Set 1 Complete  •  Next: Set 2 (%s)",
-			"Set 1 Selesai  •  Lanjut: Set 2 (%s)"
-		) % _get_set_direction_label(2)
+			"Set %d Complete  •  Next: Set %d (%s)",
+			"Set %d Selesai  •  Lanjut: Set %d (%s)"
+		) % [done_set, _next_set, _get_set_direction_label(_next_set)]
+	if is_unbounded_endless():
+		return "Endless  •  Set %d: %s (%d/%d)" % [current_set, _get_set_direction_label(current_set), reps_in_set, get_reps_per_set()]
 	return "Set %d / 2  •  %s (%d/%d)" % [current_set, _get_set_direction_label(current_set), reps_in_set, get_reps_per_set()]
 
 func _get_set_direction_label(_set_num: int) -> String:
@@ -63,6 +71,7 @@ func _reset_two_set_state() -> void:
 	current_set = 1
 	reps_in_set = 0
 	_in_set_transition = false
+	_next_set = 2
 	_transition_timer_s = 0.0
 	_completed = false
 	_tension_frames_total = 0
@@ -85,10 +94,10 @@ func _step_transition(dt: float) -> bool:
 	_transition_timer_s -= dt
 	if _transition_timer_s <= 0.0:
 		_in_set_transition = false
-		current_set = 2
+		current_set = _next_set
 		reps_in_set = 0
 		_reset_tension_accumulator()
-		_on_set_changed(2)
+		_on_set_changed(current_set)
 		_play_haptic("play_haptic_light_touch", ZenoEnums.Hand.LEFT)
 		_play_haptic("play_haptic_light_touch", ZenoEnums.Hand.RIGHT)
 	return true
@@ -116,26 +125,37 @@ func _complete_rep(hand: int, elapsed_s: float, rep_label: String) -> void:
 	_play_haptic("play_haptic_solid_strike" if high_tension else "play_haptic_light_touch", ZenoEnums.Hand.RIGHT)
 	_reset_tension_accumulator()
 
+	reps_done += 1
 	reps_in_set += 1
 	if reps_in_set >= get_reps_per_set():
 		if current_set == 1:
 			_in_set_transition = true
+			_next_set = 2
 			_transition_timer_s = SET_TRANSITION_SECONDS
 			spawn_celebration_vfx(false)
 			status_hint = ZenoI18n.pick(
 				"Set 1 Complete! Get ready for Set 2: %s",
 				"Set 1 Selesai! Bersiap untuk Set 2: %s"
 			) % _get_set_direction_label(2)
+		elif is_unbounded_endless():
+			_in_set_transition = true
+			_next_set = 1
+			_transition_timer_s = SET_TRANSITION_SECONDS
+			spawn_celebration_vfx(false)
+			status_hint = ZenoI18n.pick(
+				"Set 2 Complete! Cycling back to Set 1: %s",
+				"Set 2 Selesai! Kembali ke Set 1: %s"
+			) % _get_set_direction_label(1)
 		else:
 			_completed = true
 			spawn_celebration_vfx(true)
-			status_hint = ZenoI18n.pick(
-				"Both sets complete! Great form! +%d",
-				"Kedua set selesai! Gerakan bagus! +%d"
-			) % int(res["combo_points"])
+			status_hint = _format_hit_status(
+				ZenoI18n.pick("Both sets complete! Great form!", "Kedua set selesai! Gerakan bagus!"),
+				res
+			)
 	else:
 		var form_tag := ZenoI18n.pick("Great Tension!", "Ritme Mantap!") if high_tension else ZenoI18n.pick("Stay on the tension line", "Tetap ikuti garis cahaya")
-		status_hint = "%s (%d/%d) • %s +%d" % [rep_label, reps_in_set, get_reps_per_set(), form_tag, int(res["combo_points"])]
+		status_hint = _format_hit_status("%s (%d/%d) • %s" % [rep_label, reps_in_set, get_reps_per_set(), form_tag], res)
 
 func clear_arena() -> void:
 	if _left_tension_guide != null:

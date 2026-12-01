@@ -584,6 +584,9 @@ func _update_tracked_poses(dt: float, input_mode: int) -> void:
 func _step_round_end(dt: float) -> void:
 	if active_mechanic == null or GameFlow.current_state != ZenoEnums.AppState.ROUND_PLAY:
 		return
+	if GameFlow.is_endless_mode() and not GameFlow.is_quick_break_mode:
+		_round_end_ready_s = 0.0
+		return
 	var ready := false
 	if active_mechanic.is_rep_based():
 		ready = active_mechanic.is_exercise_completed()
@@ -677,7 +680,7 @@ func _evaluate_safety_monitors(dt: float) -> void:
 		)
 		return
 
-	if rest_monitor.evaluate(dt):
+	if not GameFlow.is_endless_mode() and rest_monitor.evaluate(dt):
 		GameFlow.pause_session(
 			ZenoEnums.PauseReason.REST_REMINDER,
 			ZenoI18n.get_pause_message(ZenoEnums.PauseReason.REST_REMINDER, GameFlow.active_input_mode)
@@ -696,6 +699,8 @@ func _on_target_hit_feedback(_hand: int, _points: int, streak: int, _is_solid: b
 		or ex == ZenoEnums.ExerciseId.TORSO_TWIST
 	) else "chime"
 	Platform.play_sfx(sfx, streak)
+	if GameFlow.is_endless_mode() or _points <= 0:
+		return
 	var use_strike := active_mechanic != null and active_mechanic.uses_hand_strike()
 	var base_pos := _left_world_pos if _hand == ZenoEnums.Hand.LEFT else _right_world_pos
 	var fwd_dir := _left_fwd_world if _hand == ZenoEnums.Hand.LEFT else _right_fwd_world
@@ -810,7 +815,8 @@ func _on_flow_state_changed(prev: int, next_state: int) -> void:
 	elif next_state == ZenoEnums.AppState.MAIN_MENU \
 		or next_state == ZenoEnums.AppState.RESULTS \
 		or next_state == ZenoEnums.AppState.EXERCISE_SELECT \
-		or next_state == ZenoEnums.AppState.EXERCISE_PREVIEW:
+		or next_state == ZenoEnums.AppState.EXERCISE_PREVIEW \
+		or next_state == ZenoEnums.AppState.MODE_SELECT:
 		if active_mechanic != null:
 			active_mechanic.clear_arena()
 			active_mechanic = null
@@ -826,6 +832,7 @@ func _on_round_started(_round_idx: int, exercise_id: int) -> void:
 	_round_end_ready_s = 0.0
 	_active_mech_dist_offset_m = GameFlow.get_target_distance_offset_m()
 	active_mechanic = _instantiate_exercise(exercise_id)
+	active_mechanic.endless_mode = GameFlow.is_endless_mode()
 	active_mechanic.setup(
 		exercise_id,
 		GameFlow.profile,
@@ -834,7 +841,7 @@ func _on_round_started(_round_idx: int, exercise_id: int) -> void:
 		int(GameFlow.settings.get("hand_mode", ZenoEnums.HandMode.BOTH_HANDS)),
 		arena_root
 	)
-	GameFlow.require_explicit_round_completion = active_mechanic.is_rep_based()
+	GameFlow.require_explicit_round_completion = false if (GameFlow.is_endless_mode() and not GameFlow.is_quick_break_mode) else active_mechanic.is_rep_based()
 	Platform.play_sfx("chime", 0)
 
 func _instantiate_exercise(exercise_id: int) -> MechanicBase:
@@ -935,6 +942,8 @@ func _on_xr_button_pressed(action_name: String, hand: int) -> void:
 			GameFlow.request_resume_with_countdown()
 		elif _is_in_active_round():
 			GameFlow.pause_session(ZenoEnums.PauseReason.MANUAL)
+		elif GameFlow.current_state == ZenoEnums.AppState.MODE_SELECT:
+			GameFlow.close_mode_select()
 		elif GameFlow.current_state != ZenoEnums.AppState.WELCOME and GameFlow.current_state != ZenoEnums.AppState.MAIN_MENU:
 			GameFlow.return_to_main_menu()
 	elif (action_name == "ax_button" or action_name == "by_button") and _is_in_active_round():
@@ -951,6 +960,8 @@ func _on_xr_button_pressed(action_name: String, hand: int) -> void:
 			# Never throw a paused workout away on a stray B/Y: it resumes, like A/X / trigger.
 			if GameFlow.current_pause_reason != ZenoEnums.PauseReason.INPUT_LOST:
 				GameFlow.request_resume_with_countdown()
+		elif GameFlow.current_state == ZenoEnums.AppState.MODE_SELECT:
+			GameFlow.close_mode_select()
 		elif GameFlow.current_state != ZenoEnums.AppState.WELCOME:
 			GameFlow.return_to_main_menu()
 
@@ -1075,5 +1086,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_ESCAPE:
 				if GameFlow.current_state == ZenoEnums.AppState.ROUND_INTRO or GameFlow.current_state == ZenoEnums.AppState.ROUND_PLAY or GameFlow.current_state == ZenoEnums.AppState.ROUND_OUTRO:
 					GameFlow.pause_session(ZenoEnums.PauseReason.MANUAL)
+				elif GameFlow.current_state == ZenoEnums.AppState.MODE_SELECT:
+					GameFlow.close_mode_select()
 				elif GameFlow.current_state != ZenoEnums.AppState.WELCOME and GameFlow.current_state != ZenoEnums.AppState.MAIN_MENU:
 					GameFlow.return_to_main_menu()

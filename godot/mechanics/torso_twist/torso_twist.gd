@@ -114,7 +114,7 @@ func _spawn_side_board() -> void:
 func _shatter_side_board() -> void:
 	var res := _record_hit_and_notify(ZenoEnums.Hand.RIGHT, minf(_elapsed_s, 1.8), 3.0, false)
 	_play_haptic("play_haptic_solid_strike", ZenoEnums.Hand.LEFT if _target_yaw_deg < 0.0 else ZenoEnums.Hand.RIGHT)
-	status_hint = ZenoI18n.pick("Great torso rotation! +%d", "Putaran tubuh bagus! +%d") % int(res["combo_points"])
+	status_hint = _format_hit_status(ZenoI18n.pick("Great torso rotation!", "Putaran tubuh bagus!"), res)
 	_count_rep()
 	if _target_board != null:
 		_target_board.trigger_break()

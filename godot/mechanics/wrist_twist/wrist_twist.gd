@@ -229,7 +229,7 @@ func _complete_twist() -> void:
 		_play_haptic("play_haptic_light_touch", ZenoEnums.Hand.LEFT)
 	if _uses_right():
 		_play_haptic("play_haptic_light_touch", ZenoEnums.Hand.RIGHT)
-	status_hint = ZenoI18n.pick("Clean wrist rotation! +%d", "Putaran rapi! +%d") % int(res["combo_points"])
+	status_hint = _format_hit_status(ZenoI18n.pick("Clean wrist rotation!", "Putaran rapi!"), res)
 	_count_rep()
 	_target_sign *= -1.0
 	_reset_rep_state()

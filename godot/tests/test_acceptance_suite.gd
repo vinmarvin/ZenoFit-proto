@@ -54,6 +54,7 @@ func run_all(host_root: Node = null) -> Dictionary:
 	test_ui_flow_hud_ergonomics_and_no_debug_strings(host_root)
 	test_localization_en_id(host_root)
 	test_background_music_tracks()
+	test_endless_mode_and_zero_scoring()
 	ZenoI18n.set_language(ZenoI18n.LANG_EN)
 
 	return {
@@ -1161,6 +1162,7 @@ func test_ui_flow_hud_ergonomics_and_no_debug_strings(host_root: Node = null) ->
 	var test_states := [
 		ZenoEnums.AppState.WELCOME, ZenoEnums.AppState.MAIN_MENU,
 		ZenoEnums.AppState.EXERCISE_SELECT, ZenoEnums.AppState.EXERCISE_PREVIEW,
+		ZenoEnums.AppState.MODE_SELECT,
 		ZenoEnums.AppState.CALIBRATION, ZenoEnums.AppState.ROUND_PLAY,
 		ZenoEnums.AppState.PAUSED, ZenoEnums.AppState.RESULTS,
 		ZenoEnums.AppState.SETTINGS, ZenoEnums.AppState.TUTORIAL,
@@ -1174,27 +1176,31 @@ func test_ui_flow_hud_ergonomics_and_no_debug_strings(host_root: Node = null) ->
 	var resize_ok := true
 	var seq := [
 		ZenoEnums.AppState.MAIN_MENU, ZenoEnums.AppState.EXERCISE_SELECT,
-		ZenoEnums.AppState.EXERCISE_PREVIEW, ZenoEnums.AppState.ROUND_PLAY,
+		ZenoEnums.AppState.EXERCISE_PREVIEW, ZenoEnums.AppState.MODE_SELECT,
+		ZenoEnums.AppState.ROUND_PLAY,
 		ZenoEnums.AppState.PAUSED, ZenoEnums.AppState.SETTINGS,
 		ZenoEnums.AppState.PAUSED, ZenoEnums.AppState.EXIT_CONFIRM,
 		ZenoEnums.AppState.RESULTS, ZenoEnums.AppState.MAIN_MENU
 	]
-	for r_state in seq:
-		var tabs := [0, 1, 2, 3] if r_state == ZenoEnums.AppState.SETTINGS else [0]
-		for tab_idx in tabs:
-			ui._settings_tab = tab_idx
-			flow.current_state = r_state
-			if r_state == ZenoEnums.AppState.SETTINGS:
-				ui._rebuild_all_panels()
-			else:
-				ui.update_ui_display(bf, null, null, Vector3(0, 1.18, 0), Vector3(0, 0, -1), 0.05)
-			var vp := ui.main_panel.viewport_px
-			var min_sz := ui.main_panel.get_content_min_size()
-			var root_sz := ui.main_panel.get_root_panel_size()
-			if min_sz.x > float(vp.x) + 1.0 or min_sz.y > float(vp.y) + 1.0 or root_sz.x > float(vp.x) + 1.0 or root_sz.y > float(vp.y) + 1.0:
-				resize_ok = false
-				results_log.append("[OVERFLOW] state=%d tab=%d vp=%s min=%s root=%s" % [r_state, tab_idx, str(vp), str(min_sz), str(root_sz)])
-	_assert_true("PANEL-RESIZE", resize_ok, "Shrinking/expanding panel across all 12 screens & Settings tabs fits without overflow or clipping")
+	for w_mode in [ZenoEnums.WorkoutMode.STANDARD, ZenoEnums.WorkoutMode.ENDLESS]:
+		flow.workout_mode = w_mode
+		for r_state in seq:
+			var tabs := [0, 1, 2, 3] if r_state == ZenoEnums.AppState.SETTINGS else [0]
+			for tab_idx in tabs:
+				ui._settings_tab = tab_idx
+				flow.current_state = r_state
+				if r_state == ZenoEnums.AppState.SETTINGS:
+					ui._rebuild_all_panels()
+				else:
+					ui.update_ui_display(bf, null, null, Vector3(0, 1.18, 0), Vector3(0, 0, -1), 0.05)
+				var vp := ui.main_panel.viewport_px
+				var min_sz := ui.main_panel.get_content_min_size()
+				var root_sz := ui.main_panel.get_root_panel_size()
+				if min_sz.x > float(vp.x) + 1.0 or min_sz.y > float(vp.y) + 1.0 or root_sz.x > float(vp.x) + 1.0 or root_sz.y > float(vp.y) + 1.0:
+					resize_ok = false
+					results_log.append("[OVERFLOW] mode=%d state=%d tab=%d vp=%s min=%s root=%s" % [w_mode, r_state, tab_idx, str(vp), str(min_sz), str(root_sz)])
+	flow.workout_mode = ZenoEnums.WorkoutMode.STANDARD
+	_assert_true("PANEL-RESIZE", resize_ok, "Shrinking/expanding panel across all 13 screens (Standard & Endless) & Settings tabs fits without overflow or clipping")
 
 	for id in SessionDraw.get_all_exercises():
 		all_ui_texts.append(ZenoEnums.get_exercise_title(id))
@@ -1298,28 +1304,32 @@ func test_localization_en_id(host_root: Node = null) -> void:
 	var id_states := [
 		ZenoEnums.AppState.WELCOME, ZenoEnums.AppState.MAIN_MENU,
 		ZenoEnums.AppState.EXERCISE_SELECT, ZenoEnums.AppState.EXERCISE_PREVIEW,
+		ZenoEnums.AppState.MODE_SELECT,
 		ZenoEnums.AppState.CALIBRATION, ZenoEnums.AppState.ROUND_PLAY,
 		ZenoEnums.AppState.PAUSED, ZenoEnums.AppState.RESULTS,
 		ZenoEnums.AppState.SETTINGS, ZenoEnums.AppState.TUTORIAL,
 		ZenoEnums.AppState.CREDITS, ZenoEnums.AppState.EXIT_CONFIRM
 	]
-	for st in id_states:
-		var sub_iters := [0, 1, 2, 3] if st == ZenoEnums.AppState.SETTINGS else ([0, 1, 2] if st == ZenoEnums.AppState.TUTORIAL else [0])
-		for sub in sub_iters:
-			if st == ZenoEnums.AppState.SETTINGS:
-				ui._settings_tab = sub
-			elif st == ZenoEnums.AppState.TUTORIAL:
-				flow.tutorial_step = sub
-			flow.current_state = st
-			ui._rebuild_all_panels(cal)
-			_collect_ui_labels(ui.main_panel, id_texts)
-			var vp := ui.main_panel.viewport_px
-			var min_sz := ui.main_panel.get_content_min_size()
-			var root_sz := ui.main_panel.get_root_panel_size()
-			if min_sz.x > float(vp.x) + 1.0 or min_sz.y > float(vp.y) + 1.0 or root_sz.x > float(vp.x) + 1.0 or root_sz.y > float(vp.y) + 1.0:
-				id_overflow = true
-				results_log.append("[OVERFLOW-ID] state=%d sub=%d vp=%s min=%s root=%s" % [st, sub, str(vp), str(min_sz), str(root_sz)])
-	_assert_true("I18N-ID-RESIZE", not id_overflow, "All 12 Indonesian UI screens, 4 Settings tabs, and 3 Tutorial pages fit without overflow or clipping")
+	for w_mode in [ZenoEnums.WorkoutMode.STANDARD, ZenoEnums.WorkoutMode.ENDLESS]:
+		flow.workout_mode = w_mode
+		for st in id_states:
+			var sub_iters := [0, 1, 2, 3] if st == ZenoEnums.AppState.SETTINGS else ([0, 1, 2] if st == ZenoEnums.AppState.TUTORIAL else [0])
+			for sub in sub_iters:
+				if st == ZenoEnums.AppState.SETTINGS:
+					ui._settings_tab = sub
+				elif st == ZenoEnums.AppState.TUTORIAL:
+					flow.tutorial_step = sub
+				flow.current_state = st
+				ui._rebuild_all_panels(cal)
+				_collect_ui_labels(ui.main_panel, id_texts)
+				var vp := ui.main_panel.viewport_px
+				var min_sz := ui.main_panel.get_content_min_size()
+				var root_sz := ui.main_panel.get_root_panel_size()
+				if min_sz.x > float(vp.x) + 1.0 or min_sz.y > float(vp.y) + 1.0 or root_sz.x > float(vp.x) + 1.0 or root_sz.y > float(vp.y) + 1.0:
+					id_overflow = true
+					results_log.append("[OVERFLOW-ID] mode=%d state=%d sub=%d vp=%s min=%s root=%s" % [w_mode, st, sub, str(vp), str(min_sz), str(root_sz)])
+	flow.workout_mode = ZenoEnums.WorkoutMode.STANDARD
+	_assert_true("I18N-ID-RESIZE", not id_overflow, "All 13 Indonesian UI screens (Standard & Endless), 4 Settings tabs, and 3 Tutorial pages fit without overflow or clipping")
 
 	for ex_id in SessionDraw.get_all_exercises():
 		id_texts.append(ZenoEnums.get_exercise_title(ex_id))
@@ -1397,6 +1407,132 @@ func test_background_music_tracks() -> void:
 	_assert_true("MUSIC-VOLUME", muted_db <= plat.MUSIC_SILENT_DB + 0.01, "Volume 0 in Settings silences background music live")
 	plat.stop_music()
 	plat.free()
+
+func test_endless_mode_and_zero_scoring() -> void:
+	# 1. Pre-game Mode Selection navigation (Quick Break & Single Exercise)
+	var flow := GameFlowController.new()
+	var temp_dir := "/tmp/zenofit_endless_test_" + str(Time.get_ticks_usec())
+	DirAccess.make_dir_recursive_absolute(temp_dir)
+	var svc := SaveServiceClass.new(temp_dir)
+	flow._fallback_save_svc = svc
+	flow.complete_boot()
+	flow.continue_to_main_menu()
+	flow.open_mode_select_for_quick_break()
+	var qb_mode_screen := flow.current_state == ZenoEnums.AppState.MODE_SELECT and flow.is_quick_break_mode
+	flow.close_mode_select()
+	var back_to_menu := flow.current_state == ZenoEnums.AppState.MAIN_MENU
+	flow.open_exercise_preview(ZenoEnums.ExerciseId.BOARD_SMASH)
+	flow.open_mode_select_for_exercise(ZenoEnums.ExerciseId.BOARD_SMASH)
+	var ex_mode_screen := flow.current_state == ZenoEnums.AppState.MODE_SELECT and not flow.is_quick_break_mode
+	flow.close_mode_select()
+	var back_to_preview := flow.current_state == ZenoEnums.AppState.EXERCISE_PREVIEW
+	_assert_true(
+		"MODE-SELECT",
+		qb_mode_screen and back_to_menu and ex_mode_screen and back_to_preview,
+		"Pre-game MODE_SELECT opens before Quick Break / Single Exercise and Back returns cleanly"
+	)
+
+	# 2. Single-exercise Endless runs continuously past timer & safety caps until paused
+	flow.open_mode_select_for_exercise(ZenoEnums.ExerciseId.BOARD_SMASH)
+	flow.start_selected_workout(ZenoEnums.WorkoutMode.ENDLESS)
+	flow.advance_round_timer(3.1) # finish ROUND_INTRO
+	for _step in range(30):
+		flow.advance_round_timer(10.0) # 300 s (> 45 s timed & > 180 s rep safety cap)
+	var still_running_300s := flow.current_state == ZenoEnums.AppState.ROUND_PLAY and not flow.round_winding_down and flow.is_endless_mode()
+	var paused_ok := flow.pause_session(ZenoEnums.PauseReason.MANUAL) and flow.current_state == ZenoEnums.AppState.PAUSED
+	_assert_true(
+		"ENDLESS-RUN",
+		still_running_300s and paused_ok,
+		"Single-exercise Endless runs past 300 s without winding down or ending until the player pauses"
+	)
+
+	# 3. Mechanics in Endless mode: zero score, zero '+' points in cues, unbounded reps & cyclic sets
+	var arena := Node3D.new()
+	var prof := ComfortProfile.create_default()
+	var bf := BodyFrame.new()
+	var std := DifficultyPreset.create_for_tier(ZenoEnums.DifficultyTier.STANDARD)
+
+	var bs := BoardSmashMechanic.new()
+	bs.endless_mode = true
+	bs.setup(ZenoEnums.ExerciseId.BOARD_SMASH, prof, bf, std, ZenoEnums.HandMode.BOTH_HANDS, arena)
+	for _i in range(8):
+		bs.simulate_auto_action()
+	var bs_no_score := bs._tracker().combo_total_score == 0 and bs._tracker().hits == 0 and not bs.status_hint.contains("+")
+	bs.clear_arena()
+
+	var sr := SkyReachMechanic.new()
+	sr.endless_mode = true
+	sr.setup(ZenoEnums.ExerciseId.SKY_REACH, prof, bf, std, ZenoEnums.HandMode.BOTH_HANDS, arena)
+	for _r in range(25): # well above the 10-rep Standard goal
+		sr.simulate_auto_action()
+	var sr_endless_ok := not sr.is_exercise_completed() and sr.reps_done == 25 and sr._tracker().combo_total_score == 0 and not sr.status_hint.contains("+")
+	sr.clear_arena()
+
+	var sp := ShoulderPressMechanic.new()
+	sp.endless_mode = true
+	sp.setup(ZenoEnums.ExerciseId.SHOULDER_PRESS, prof, bf, std, ZenoEnums.HandMode.BOTH_HANDS, arena)
+	var per_set := sp.get_reps_per_set()
+	for _r1 in range(per_set):
+		sp.simulate_auto_action() # finishes Set 1 -> enters transition to Set 2
+	sp.simulate_auto_action() # completes transition -> Set 2
+	var reached_set_2 := sp.current_set == 2 and not sp.is_exercise_completed()
+	for _r2 in range(per_set):
+		sp.simulate_auto_action() # finishes Set 2 -> enters transition back to Set 1
+	sp.simulate_auto_action() # completes transition -> back to Set 1!
+	var cycled_back_to_set_1 := sp.current_set == 1 and not sp.is_exercise_completed() and sp.reps_done == per_set * 2 and sp._tracker().combo_total_score == 0 and not sp.status_hint.contains("+")
+	sp.clear_arena()
+	arena.free()
+
+	_assert_true(
+		"ENDLESS-NO-SCORE",
+		bs_no_score and sr_endless_ok,
+		"Endless mechanics record 0 score/hits/streaks, omit '+pts' cues, and never terminate at rep goals"
+	)
+	_assert_true(
+		"ENDLESS-TWO-SET",
+		reached_set_2 and cycled_back_to_set_1,
+		"Two-set exercises in Endless cycle Set 1 -> Set 2 -> Set 1 continuously with 0 score"
+	)
+
+	# 4. Finishing Endless session never records score, rank, Personal Best, or session history
+	flow.round_tracker.combo_total_score = 999 # verify finish_session_to_results wipes & ignores any score
+	flow.finish_session_to_results()
+	var weekly := svc.get_weekly_stats()
+	_assert_true(
+		"ENDLESS-PERSIST",
+		flow.current_state == ZenoEnums.AppState.RESULTS \
+			and flow.session_score == 0 \
+			and not flow.is_new_personal_best \
+			and flow.last_session_rank == "-" \
+			and int(weekly["sessions_count"]) == 0 \
+			and int(weekly["best_score"]) == 0,
+		"Ending an Endless session never saves score, Personal Best, or scored session history"
+	)
+
+	# 5. Endless Quick Break Mix streams past 5 rounds without consecutive Level B or back-to-back repeats
+	flow.start_quick_break(ZenoEnums.WorkoutMode.ENDLESS)
+	for _round in range(7):
+		flow.advance_round_timer(3.1) # ROUND_INTRO -> ROUND_PLAY
+		flow.complete_active_round()  # ROUND_PLAY -> ROUND_OUTRO
+		flow.advance_round_timer(2.1) # ROUND_OUTRO -> next ROUND_INTRO (appends batch after round 5)
+	var lineup := flow.session_lineup
+	var boundary_safe := lineup.size() >= 10 and flow.current_round_index == 7 and flow.session_score == 0
+	for idx in range(1, lineup.size()):
+		if lineup[idx] == lineup[idx - 1]:
+			boundary_safe = false
+		if ZenoEnums.get_exercise_safety_level(lineup[idx]) == ZenoEnums.SafetyLevel.LEVEL_B \
+			and ZenoEnums.get_exercise_safety_level(lineup[idx - 1]) == ZenoEnums.SafetyLevel.LEVEL_B:
+			boundary_safe = false
+	_assert_true(
+		"ENDLESS-QUICK-BREAK",
+		boundary_safe,
+		"Endless Quick Break streams past Round 5 into Round 8+ with 0 score and safe non-consecutive Level B transitions"
+	)
+
+	svc.delete_all_saved_data()
+	DirAccess.remove_absolute(temp_dir)
+	flow._exit_tree()
+	flow.free()
 
 func _collect_ui_labels(node: Node, out: Array[String]) -> void:
 	if node == null:

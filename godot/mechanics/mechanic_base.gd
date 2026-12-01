@@ -47,6 +47,8 @@ func setup(
 	reps_done = 0
 	_winding_down = false
 	var gf := _gf()
+	if gf != null and gf.has_method("is_endless_mode"):
+		endless_mode = bool(gf.is_endless_mode())
 	target_distance_offset_m = clampf(gf.get_target_distance_offset_m(), -0.10, 0.25) if gf != null else clampf(target_distance_offset_m, -0.10, 0.25)
 	clear_arena()
 	_on_start()
@@ -87,14 +89,25 @@ func has_two_set_completion() -> bool:
 	return false
 
 # ------------------------------------------------------------------------------
-# Round pacing: rep goals (no visible timer) and the timed-round wind-down
+# Round pacing: rep goals (no visible timer), endless mode, and timed wind-down
 # ------------------------------------------------------------------------------
 var reps_done: int = 0
 var _winding_down: bool = false
+var endless_mode: bool = false
 
 func _is_quick_break() -> bool:
 	var gf := _gf()
 	return gf != null and bool(gf.get("is_quick_break_mode"))
+
+func is_endless_session() -> bool:
+	var gf := _gf()
+	if gf != null and gf.has_method("is_endless_mode"):
+		return bool(gf.is_endless_mode())
+	return endless_mode
+
+## Single-exercise Endless: no round completion cap — keeps running until the player pauses.
+func is_unbounded_endless() -> bool:
+	return is_endless_session() and not _is_quick_break()
 
 ## Single-set rep goal for this exercise (0 = timed round). Two-set mechanics override pacing.
 func get_rep_goal() -> int:
@@ -105,6 +118,8 @@ func is_rep_based() -> bool:
 	return has_two_set_completion() or get_rep_goal() > 0
 
 func is_exercise_completed() -> bool:
+	if is_unbounded_endless():
+		return false
 	var goal := get_rep_goal()
 	return goal > 0 and reps_done >= goal
 
@@ -119,6 +134,10 @@ func _count_rep() -> void:
 
 func get_set_display_text() -> String:
 	var goal := get_rep_goal()
+	if is_unbounded_endless():
+		if goal > 0:
+			return ZenoI18n.pick("Endless  •  %d reps", "Endless  •  %d repetisi") % reps_done
+		return ""
 	if goal > 0:
 		if is_exercise_completed():
 			return ZenoI18n.pick("%d / %d reps  •  Complete!", "%d / %d repetisi  •  Selesai!") % [goal, goal]
@@ -212,6 +231,11 @@ func _tempo() -> AdaptiveTempo:
 	return _fallback_tempo
 
 func _record_hit_and_notify(hand: int, elapsed_s: float, lifetime_s: float, is_solid: bool = false, extra_bonus: int = 0) -> Dictionary:
+	if is_endless_session():
+		var eb_endless := _eb()
+		if eb_endless != null:
+			eb_endless.target_hit.emit(hand, 0, 0, is_solid)
+		return {"base_points": 0, "combo_points": 0, "multiplier": 1.0, "streak": 0}
 	var res := _tracker().record_hit(elapsed_s, lifetime_s, is_solid, extra_bonus)
 	var eb := _eb()
 	if eb != null:
@@ -219,6 +243,11 @@ func _record_hit_and_notify(hand: int, elapsed_s: float, lifetime_s: float, is_s
 	return res
 
 func _record_direct_hit_and_notify(hand: int, base_pts: int, is_solid: bool = false) -> Dictionary:
+	if is_endless_session():
+		var eb_endless := _eb()
+		if eb_endless != null:
+			eb_endless.target_hit.emit(hand, 0, 0, is_solid)
+		return {"base_points": 0, "combo_points": 0, "multiplier": 1.0, "streak": 0}
 	var res := _tracker().record_direct_points(base_pts, true)
 	var eb := _eb()
 	if eb != null:
@@ -226,10 +255,17 @@ func _record_direct_hit_and_notify(hand: int, base_pts: int, is_solid: bool = fa
 	return res
 
 func _record_miss_and_notify() -> void:
-	_tracker().record_miss()
+	if not is_endless_session():
+		_tracker().record_miss()
 	var eb := _eb()
 	if eb != null:
 		eb.target_missed.emit()
+
+func _format_hit_status(label: String, res: Dictionary) -> String:
+	var pts := int(res.get("combo_points", 0))
+	if is_endless_session() or pts <= 0:
+		return label
+	return "%s +%d" % [label, pts]
 
 func _play_haptic(method_name: String, hand: int) -> void:
 	var plat := _plat()

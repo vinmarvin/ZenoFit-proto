@@ -235,7 +235,7 @@ func _release_lantern() -> void:
 	_play_haptic("play_haptic_solid_strike" if _is_golden else "play_haptic_light_touch", _active_hand)
 	var col := GOLD_LANTERN if _is_golden else MINT_LANTERN
 	spawn_hit_vfx(_release_pos_spec, col)
-	status_hint = ZenoI18n.pick("Sky Lantern Released! +%d", "Lentera Terbang! +%d") % int(res["combo_points"])
+	status_hint = _format_hit_status(ZenoI18n.pick("Sky Lantern Released!", "Lentera Terbang!"), res)
 	_count_rep()
 
 	_retire_stage_props()

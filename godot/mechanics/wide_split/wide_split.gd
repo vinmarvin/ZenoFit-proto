@@ -169,7 +169,7 @@ func _trigger_split_hit() -> void:
 	var res := _record_hit_and_notify(ZenoEnums.Hand.RIGHT, minf(_cycle_elapsed_s, 1.8), 2.5, true)
 	_play_haptic("play_haptic_solid_strike", ZenoEnums.Hand.LEFT)
 	_play_haptic("play_haptic_solid_strike", ZenoEnums.Hand.RIGHT)
-	status_hint = "Wide Split! +%d" % int(res["combo_points"])
+	status_hint = _format_hit_status("Wide Split!", res)
 	_count_rep()
 	if _left_board != null:
 		spawn_hit_vfx(_targets["left_pos"], CHI_COLOR)
