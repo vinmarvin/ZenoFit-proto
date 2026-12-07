@@ -17,6 +17,13 @@ const ORB_RADIUS_M: float = 0.085
 const ORB_Y_M: float = 0.02
 const ORB_BASE_Z_M: float = 0.30
 const ORB_GATHER_RADIUS_M: float = 0.17
+## OrbCharge.ogg swells to its peak ~1.55 s in, then decays. Playback starts part-way in so the
+## peak lands exactly when the gather completes (PRIME_HOLD_REQUIRED_S after the hands arrive);
+## the decay tail then rings under the "chi full" aura.
+const ORB_CHARGE_SFX := "orb_charge"
+const ORB_CHARGE_SFX_PEAK_S: float = 1.55
+const ORB_CHARGE_SFX_CANCEL_FADE_S: float = 0.18
+const ORB_CHARGE_SFX_RELEASE_FADE_S: float = 0.10
 
 var _left_board: KarateBoardProp = null
 var _right_board: KarateBoardProp = null
@@ -28,6 +35,7 @@ var _in_center: bool = false
 var _prime_hold_s: float = 0.0
 var _respawn_timer_s: float = 0.0
 var _cycle_elapsed_s: float = 0.0
+var _charge_sfx_active: bool = false
 
 func _recompute_targets() -> void:
 	_targets = MechanicsMath.wide_split_compute_targets(
@@ -121,6 +129,7 @@ func update_mechanic(
 	var charge_ratio := float(eval["charge_ratio"])
 	if _chi_orb != null:
 		_chi_orb.set_charge(charge_ratio, _primed)
+	_update_charge_sfx(charge_ratio)
 
 	if _primed and not was_primed:
 		spawn_prime_vfx(_orb_pos_spec, CHI_COLOR)
@@ -135,6 +144,26 @@ func update_mechanic(
 
 	if bool(eval["split_complete"]):
 		_trigger_split_hit()
+
+## Start the charge swell when the hands reach the orb, fade it if they leave before it is full,
+## and let it ring out once primed (it is cut short when the boards break).
+func _update_charge_sfx(charge_ratio: float) -> void:
+	if _primed:
+		return
+	if _in_center and not _charge_sfx_active:
+		_charge_sfx_active = true
+		_play_sfx(ORB_CHARGE_SFX, 0, get_charge_sfx_start_s(charge_ratio))
+	elif not _in_center and _charge_sfx_active:
+		_charge_sfx_active = false
+		_stop_sfx(ORB_CHARGE_SFX, ORB_CHARGE_SFX_CANCEL_FADE_S)
+
+## Sample offset for a gather that is already `charge_ratio` complete (resumed gathers start later).
+func get_charge_sfx_start_s(charge_ratio: float) -> float:
+	var remaining_s := (1.0 - clampf(charge_ratio, 0.0, 1.0)) * PRIME_HOLD_REQUIRED_S
+	return maxf(0.0, ORB_CHARGE_SFX_PEAK_S - remaining_s)
+
+func is_charge_sfx_active() -> bool:
+	return _charge_sfx_active
 
 func _spawn_pair() -> void:
 	_primed = false
@@ -186,6 +215,9 @@ func _trigger_split_hit() -> void:
 	_primed = false
 	_in_center = false
 	_prime_hold_s = 0.0
+	if _charge_sfx_active:
+		_charge_sfx_active = false
+		_stop_sfx(ORB_CHARGE_SFX, ORB_CHARGE_SFX_RELEASE_FADE_S)
 	if _chi_orb != null:
 		_chi_orb.set_charge(0.0, false)
 	_respawn_timer_s = RESPAWN_DELAY_S
@@ -195,7 +227,13 @@ func simulate_auto_action() -> void:
 		_spawn_pair()
 	_trigger_split_hit()
 
+func stop_sustained_audio() -> void:
+	if _charge_sfx_active:
+		_charge_sfx_active = false
+		_stop_sfx(ORB_CHARGE_SFX, ORB_CHARGE_SFX_CANCEL_FADE_S)
+
 func clear_arena() -> void:
+	stop_sustained_audio()
 	_left_board = null
 	_right_board = null
 	_chi_orb = null

@@ -8,13 +8,20 @@ extends MechanicBase
 ## Forearm-steady check is relative to where each hand was when the rep started (dials glide
 ## to follow the hands), so slow fatigue drift never blocks a correct rotation, while swinging
 ## the whole arm during a rep (> REP_ZONE_RADIUS_M) is still rejected. Each hand latches its
-## own 0.30 s hold, so the two wrists do not have to hit the marker on the exact same frame.
+## own short hold and then stays LOCKED: once one wrist reaches its marker that hand can relax
+## (its fan snaps fully open and stays on the target) while the other hand finishes the turn.
+## Each hand holds an iron folding fan (`TessenProp`, Tessen.glb) that turns with the wrist and
+## opens wider the closer it gets to the target; a translucent ghost fan shows the target pose.
+## The old dials are only the fallback when Tessen.glb is missing.
 
 const DIAL_LEFT_COL := Color(0.32, 0.85, 0.72)
 const DIAL_RIGHT_COL := Color(0.95, 0.68, 0.28)
 const MARKER_GOLD := Color(0.96, 0.82, 0.36)
 const MARKER_DONE := Color(0.45, 0.95, 0.62)
-const HOLD_REQUIRED_S: float = 0.25
+const HOLD_REQUIRED_S: float = 0.15
+const FAN_SNAP_SFX: String = "fan_snap"
+## Fan opening while seeking the target (fraction of full open); full open once locked.
+const FAN_SEEK_OPEN_MAX: float = 0.78
 ## Rotating the wrist moves the tracked palm/controller point a few cm (it is off the forearm
 ## axis), so the steady zone must not be tight; only real arm swings (> 0.22 m) are rejected.
 const REP_ZONE_RADIUS_M: float = 0.22
@@ -42,11 +49,17 @@ var _hold_r: float = 0.0
 var _done_l: bool = false
 var _done_r: bool = false
 var _elapsed_s: float = 0.0
+## Held fans and target ghost fans ([left, right]; null when unused or Tessen.glb missing).
+var fans: Array[TessenProp] = [null, null]
+var ghost_fans: Array[TessenProp] = [null, null]
+var fan_snaps: int = 0
 
 func _update_anchor_positions() -> void:
-	var z_pos := clampf(0.46 + get_target_distance_offset_m(), 0.34, 0.70)
-	_home_l = Vector3(-0.22, -0.02, z_pos)
-	_home_r = Vector3(0.22, -0.02, z_pos)
+	# Forearms forward at ~75% of the calibrated forward reach, dials kept out of the desk zone.
+	var rf := minf(profile.left_reach_forward_m, profile.right_reach_forward_m)
+	var z_pos := clampf(rf * 0.75 + get_target_distance_offset_m(), 0.30, 0.70)
+	_home_l = profile.clear_desk_zone(Vector3(-0.22, -0.02, z_pos), false)
+	_home_r = profile.clear_desk_zone(Vector3(0.22, -0.02, z_pos), false)
 	_anchor_l = _home_l
 	_anchor_r = _home_r
 	_needs_rep_anchor = true
@@ -77,16 +90,90 @@ func _on_start() -> void:
 	_reset_rep_state()
 	_elapsed_s = 0.0
 	_update_anchor_positions()
-	if _uses_left():
+	if _uses_left() and not _spawn_fans(ZenoEnums.Hand.LEFT):
 		_left_dial = create_dial_prop(0.13, DIAL_LEFT_COL)
 		_set_node_world_pos(_left_dial["root"] as Node3D, _anchor_l)
 		_face_player(_left_dial["root"] as Node3D)
-	if _uses_right():
+	if _uses_right() and not _spawn_fans(ZenoEnums.Hand.RIGHT):
 		_right_dial = create_dial_prop(0.13, DIAL_RIGHT_COL)
 		_set_node_world_pos(_right_dial["root"] as Node3D, _anchor_r)
 		_face_player(_right_dial["root"] as Node3D)
+	_update_fans(_home_l, _home_r, 0.0, 0.0)
 	_update_target_markers()
 	status_hint = ZenoEnums.get_exercise_cue(exercise_id)
+
+func _spawn_fans(hand: int) -> bool:
+	if arena_root == null:
+		return false
+	var col := DIAL_LEFT_COL if hand == ZenoEnums.Hand.LEFT else DIAL_RIGHT_COL
+	var fan := TessenProp.new()
+	if not fan.setup(col):
+		fan.free()
+		return false
+	var ghost := TessenProp.new()
+	ghost.setup(col, true)
+	arena_root.add_child(ghost)
+	arena_root.add_child(fan)
+	var i := 0 if hand == ZenoEnums.Hand.LEFT else 1
+	fans[i] = fan
+	ghost_fans[i] = ghost
+	return true
+
+## Seek progress 0..1: 0 at the opposite marker, 1 on this rep's marker.
+func _seek_progress(roll_deg: float, target_deg: float) -> float:
+	var span := maxf(10.0, absf(target_deg) * 2.0)
+	return clampf(1.0 - absf(roll_deg - target_deg) / span, 0.0, 1.0)
+
+## Held fans follow the hands and the wrist roll; a locked hand's fan stays fully open on its
+## target (glowing) no matter what that wrist does next.
+## Fingers wrap the fan's pivot while the round runs.
+func get_hand_pose_override() -> int:
+	return HAND_POSE_GRIP
+
+func _update_fans(left_spec: Vector3, right_spec: Vector3, left_roll: float, right_roll: float) -> void:
+	var yaw := body_frame.get_godot_yaw_rad() if body_frame != null else 0.0
+	for i in range(2):
+		var fan := fans[i]
+		if fan == null:
+			continue
+		var hand := ZenoEnums.Hand.LEFT if i == 0 else ZenoEnums.Hand.RIGHT
+		var hand_spec := left_spec if i == 0 else right_spec
+		var roll := left_roll if i == 0 else right_roll
+		var done := _done_l if i == 0 else _done_r
+		var hold := _hold_l if i == 0 else _hold_r
+		var target := _target_deg_for(hand)
+		var wp := body_frame.to_godot_world(hand_spec) if body_frame != null else hand_spec
+		var grip = get_hand_grip_world(hand)
+		var held := grip is Transform3D
+		if held:
+			wp = (grip as Transform3D).origin
+		fan.place(wp, yaw)
+		var ghost := ghost_fans[i]
+		if ghost != null:
+			ghost.place(wp, yaw)
+			ghost.set_roll_deg(target)
+			ghost.visible = not done
+			ghost.set_glow(hold / HOLD_REQUIRED_S)
+		if done:
+			if held:
+				fan.place_in_grip(grip, target - roll)
+				fan.roll_deg = target
+			else:
+				fan.set_roll_deg(target)
+			fan.set_open_deg(TessenProp.OPEN_MAX_DEG)
+			fan.set_glow(1.0)
+		else:
+			if held:
+				fan.place_in_grip(grip)
+				fan.roll_deg = roll
+			else:
+				fan.set_roll_deg(roll)
+			var seek := _seek_progress(roll, target)
+			fan.set_open_deg(lerpf(TessenProp.OPEN_MIN_DEG, TessenProp.OPEN_MAX_DEG * FAN_SEEK_OPEN_MAX, seek))
+			fan.set_glow(0.35 * hold / HOLD_REQUIRED_S)
+
+func is_hand_locked(hand: int) -> bool:
+	return _done_l if hand == ZenoEnums.Hand.LEFT else _done_r
 
 func _reset_rep_state() -> void:
 	_hold_l = 0.0
@@ -190,8 +277,9 @@ func update_mechanic(
 		if bool(sl[1]) and not _done_l:
 			_done_l = true
 			_tint_marker(_left_dial, true)
-			_play_haptic("play_haptic_light_touch", ZenoEnums.Hand.LEFT)
-		zone_ok = zone_ok and bool(sl[2])
+			_on_hand_locked(ZenoEnums.Hand.LEFT)
+		elif not _done_l:
+			zone_ok = zone_ok and bool(sl[2])
 	if _uses_right():
 		var sr := _step_hand(curr_right_local_spec, _rep_anchor_r, _home_r, right_roll_deg, _target_deg_for(ZenoEnums.Hand.RIGHT), _hold_r, _done_r, dt)
 		_hold_r = sr[0]
@@ -199,12 +287,15 @@ func update_mechanic(
 		if bool(sr[1]) and not _done_r:
 			_done_r = true
 			_tint_marker(_right_dial, true)
-			_play_haptic("play_haptic_light_touch", ZenoEnums.Hand.RIGHT)
-		zone_ok = zone_ok and bool(sr[2])
+			_on_hand_locked(ZenoEnums.Hand.RIGHT)
+		elif not _done_r:
+			zone_ok = zone_ok and bool(sr[2])
+	_update_fans(curr_left_local_spec, curr_right_local_spec, left_roll_deg, right_roll_deg)
 
 	var all_done := (_done_l or not _uses_left()) and (_done_r or not _uses_right())
 	if all_done:
 		_complete_twist()
+		_update_fans(curr_left_local_spec, curr_right_local_spec, left_roll_deg, right_roll_deg)
 		return
 
 	if not zone_ok:
@@ -216,12 +307,22 @@ func update_mechanic(
 		best_hold = maxf(best_hold, _hold_l)
 	if _uses_right() and not _done_r:
 		best_hold = maxf(best_hold, _hold_r)
+	var one_locked := _uses_left() and _uses_right() and (_done_l != _done_r)
 	if best_hold > 0.0:
 		status_hint = ZenoI18n.pick("Hold steady... %.0f%%", "Tahan sebentar... %.0f%%") % clampf(best_hold / HOLD_REQUIRED_S * 100.0, 0.0, 100.0)
+	elif one_locked:
+		var lbl := ZenoI18n.pick("right", "kanan") if _done_l else ZenoI18n.pick("left", "kiri")
+		status_hint = ZenoI18n.pick("Nice, that fan is locked: relax it and turn the %s wrist", "Bagus, kipas itu terkunci: santaikan, sekarang putar pergelangan %s") % lbl
 	elif _target_sign > 0.0:
 		status_hint = ZenoI18n.pick("Turn both thumbs outward to the gold marker", "Putar kedua jempol ke luar sampai tanda emas")
 	else:
 		status_hint = ZenoI18n.pick("Turn both thumbs inward to the gold marker", "Putar kedua jempol ke dalam sampai tanda emas")
+
+func _on_hand_locked(hand: int) -> void:
+	_play_haptic("play_haptic_light_touch", hand)
+	if fans[0 if hand == ZenoEnums.Hand.LEFT else 1] != null:
+		_play_sfx(FAN_SNAP_SFX)
+		fan_snaps += 1
 
 func _complete_twist() -> void:
 	var res := _record_hit_and_notify(ZenoEnums.Hand.RIGHT, _elapsed_s, 3.0, false)
@@ -239,3 +340,11 @@ func _complete_twist() -> void:
 func simulate_auto_action() -> void:
 	_elapsed_s = 0.5
 	_complete_twist()
+
+func clear_arena() -> void:
+	for arr in [fans, ghost_fans]:
+		for i in range(2):
+			if arr[i] != null:
+				_retire_node(arr[i])
+			arr[i] = null
+	super.clear_arena()

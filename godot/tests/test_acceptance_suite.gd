@@ -46,7 +46,8 @@ func run_all(host_root: Node = null) -> Dictionary:
 	test_live_instantiation_all_seven_exercises()
 	test_new_upper_body_exercises_and_mechanical_tension()
 	test_two_set_anti_spam()
-	test_hand_tracking_pause_gesture()
+	test_held_props_in_grip()
+	test_pause_messages()
 	test_round_pacing_wind_down_and_rep_goals()
 	test_exercise_tuning_v11()
 	test_scoring_tempo_and_session_draw()
@@ -54,6 +55,8 @@ func run_all(host_root: Node = null) -> Dictionary:
 	test_ui_flow_hud_ergonomics_and_no_debug_strings(host_root)
 	test_localization_en_id(host_root)
 	test_background_music_tracks()
+	test_gameplay_sfx_samples()
+	test_reach_scaling_and_desk_zone()
 	test_endless_mode_and_zero_scoring()
 	ZenoI18n.set_language(ZenoI18n.LANG_EN)
 
@@ -136,7 +139,7 @@ func test_assets_and_karate_board_fracture() -> void:
 func test_mascot_fov_and_seven_demos() -> void:
 	# Verify Zeno anchor stays inside <= 24 deg horizontal FoV across HUD distances [1.30, 1.65, 2.20]
 	for dist in [1.30, 1.65, 2.20]:
-		for st in [ZenoEnums.AppState.WELCOME, ZenoEnums.AppState.MAIN_MENU, ZenoEnums.AppState.EXERCISE_PREVIEW, ZenoEnums.AppState.ROUND_PLAY]:
+		for st in [ZenoEnums.AppState.MAIN_MENU, ZenoEnums.AppState.EXERCISE_PREVIEW, ZenoEnums.AppState.ROUND_PLAY]:
 			var anc := FloatingMascotCoach.compute_fov_safe_anchor(st, dist)
 			var pos: Vector3 = anc["pos"]
 			var ang_deg := rad_to_deg(atan2(absf(pos.x), maxf(0.1, pos.z)))
@@ -175,92 +178,60 @@ func test_input_lock_and_safety_monitors() -> void:
 	dummy_left.tracker = &"left_hand"
 	var dummy_ctrl := XRController3D.new()
 	dummy_ctrl.tracker = &"right_hand"
-	# When locked to HAND_TRACKING in XR with no XRHandTracker active, must report tracked=false (no silent fallback!)
-	var ht_pose: Dictionary = plat.sample_input_pose(ZenoEnums.Hand.LEFT, dummy_left, ZenoEnums.InputMode.HAND_TRACKING)
-	_assert_true("INPUT-LOCK", not bool(ht_pose["tracked"]) and String(ht_pose["source"]) == "hand_tracking", "Hand Tracking lock does not silently fall back to controller")
-	var ctrl_pose: Dictionary = plat.sample_input_pose(ZenoEnums.Hand.LEFT, dummy_left, ZenoEnums.InputMode.CONTROLLER)
-	_assert_true("INPUT-LOCK", not bool(ctrl_pose["tracked"]) and String(ctrl_pose["source"]) == "controller", "Controller lock reads strictly from XRController3D")
+	# ZenoFit is controller-only: poses come strictly from XRController3D, never from hand tracking.
+	var ctrl_pose: Dictionary = plat.sample_input_pose(ZenoEnums.Hand.LEFT, dummy_left)
+	_assert_true("INPUT-LOCK", not bool(ctrl_pose["tracked"]) and String(ctrl_pose["source"]) == "controller", "Disconnected XR controller reports tracked=false and reads strictly from XRController3D")
 	var ctrl_fwd: Vector3 = ctrl_pose.get("forward_world", Vector3.ZERO)
 	_assert_true("INPUT-LOCK", ctrl_pose.has("forward_world") and ctrl_fwd.is_finite() and absf(ctrl_fwd.length() - 1.0) <= 0.01, "sample_input_pose always returns finite normalized forward_world")
 
-	# Menu auto-resolution & ergonomic XRHandTracker ray / pinch hysteresis
+	# A live optical XRHandTracker is ignored completely (no hand-tracking path exists any more).
 	var ht := XRHandTracker.new()
 	ht.name = &"/user/hand_tracker/right"
 	ht.hand = XRPositionalTracker.TRACKER_HAND_RIGHT
 	ht.has_tracking_data = true
 	ht.hand_tracking_source = XRHandTracker.HAND_TRACKING_SOURCE_UNOBSTRUCTED
-	var valid_flags := XRHandTracker.HAND_JOINT_FLAG_POSITION_VALID | XRHandTracker.HAND_JOINT_FLAG_ORIENTATION_VALID
-	var rotated_palm := Basis(Vector3.RIGHT, deg_to_rad(75.0))
-	ht.set_hand_joint_flags(XRHandTracker.HAND_JOINT_PALM, valid_flags)
-	ht.set_hand_joint_transform(XRHandTracker.HAND_JOINT_PALM, Transform3D(rotated_palm, Vector3(0.20, 1.00, -0.40)))
-	ht.set_hand_joint_flags(XRHandTracker.HAND_JOINT_INDEX_FINGER_PHALANX_PROXIMAL, valid_flags)
-	ht.set_hand_joint_transform(XRHandTracker.HAND_JOINT_INDEX_FINGER_PHALANX_PROXIMAL, Transform3D(rotated_palm, Vector3(0.20, 1.02, -0.44)))
-	ht.set_hand_joint_flags(XRHandTracker.HAND_JOINT_THUMB_TIP, valid_flags)
-	ht.set_hand_joint_transform(XRHandTracker.HAND_JOINT_THUMB_TIP, Transform3D(Basis.IDENTITY, Vector3(0.19, 1.02, -0.48)))
-	ht.set_hand_joint_flags(XRHandTracker.HAND_JOINT_INDEX_FINGER_TIP, valid_flags)
-	ht.set_hand_joint_transform(XRHandTracker.HAND_JOINT_INDEX_FINGER_TIP, Transform3D(Basis.IDENTITY, Vector3(0.19, 1.04, -0.48)))
-	ht.set_hand_joint_flags(XRHandTracker.HAND_JOINT_MIDDLE_FINGER_TIP, valid_flags)
-	ht.set_hand_joint_transform(XRHandTracker.HAND_JOINT_MIDDLE_FINGER_TIP, Transform3D(Basis.IDENTITY, Vector3(0.21, 1.02, -0.45)))
+	ht.set_hand_joint_flags(XRHandTracker.HAND_JOINT_PALM, XRHandTracker.HAND_JOINT_FLAG_POSITION_VALID | XRHandTracker.HAND_JOINT_FLAG_ORIENTATION_VALID)
+	ht.set_hand_joint_transform(XRHandTracker.HAND_JOINT_PALM, Transform3D(Basis.IDENTITY, Vector3(0.20, 1.00, -0.40)))
 	XRServer.add_tracker(ht)
-
+	var ht_pose: Dictionary = plat.sample_input_pose(ZenoEnums.Hand.RIGHT, dummy_ctrl)
+	var ht_ray: Dictionary = plat.get_ui_pointer_ray(ZenoEnums.Hand.RIGHT, dummy_ctrl)
 	_assert_true(
-		"MENU-INPUT",
-		plat.resolve_menu_input_mode(dummy_left, dummy_ctrl, ZenoEnums.InputMode.CONTROLLER) == ZenoEnums.InputMode.HAND_TRACKING,
-		"Menus automatically switch to Hand Tracking when optical hand tracker is live"
+		"CONTROLLER-ONLY",
+		String(ht_pose["source"]) == "controller" and not bool(ht_pose["tracked"]) and not bool(ht_ray["valid"]) \
+			and not plat.has_method("get_hand_tracker") and not plat.has_method("resolve_menu_input_mode"),
+		"A live optical hand tracker never drives poses or menu rays (controllers only)"
 	)
-
-	var head_xform := Transform3D(Basis.IDENTITY, Vector3(0.0, 1.18, 0.0))
-	var h_ray: Dictionary = plat.get_ui_pointer_ray(ZenoEnums.Hand.RIGHT, dummy_ctrl, ZenoEnums.InputMode.HAND_TRACKING, head_xform)
-	_assert_true(
-		"HAND-RAY",
-		bool(h_ray["valid"]) and (h_ray["dir"] as Vector3).z < -0.5,
-		"Hand Tracking pointer ray aims forward ergonomically even with rotated palm basis"
-	)
-
-	var pinch_on: Dictionary = plat.sample_input_pose(ZenoEnums.Hand.RIGHT, dummy_ctrl, ZenoEnums.InputMode.HAND_TRACKING)
-	ht.set_hand_joint_transform(XRHandTracker.HAND_JOINT_INDEX_FINGER_TIP, Transform3D(Basis.IDENTITY, Vector3(0.19, 1.06, -0.48)))
-	var pinch_hold: Dictionary = plat.sample_input_pose(ZenoEnums.Hand.RIGHT, dummy_ctrl, ZenoEnums.InputMode.HAND_TRACKING)
-	ht.set_hand_joint_transform(XRHandTracker.HAND_JOINT_INDEX_FINGER_TIP, Transform3D(Basis.IDENTITY, Vector3(0.19, 1.08, -0.48)))
-	var pinch_off: Dictionary = plat.sample_input_pose(ZenoEnums.Hand.RIGHT, dummy_ctrl, ZenoEnums.InputMode.HAND_TRACKING)
-	_assert_true(
-		"HAND-RAY",
-		bool(pinch_on["pinch"]) and bool(pinch_hold["pinch"]) and not bool(pinch_off["pinch"]),
-		"Hand pinch hysteresis activates at 0.02 m, holds at 0.04 m, and releases at 0.06 m"
-	)
-
-	ht.set_hand_joint_transform(XRHandTracker.HAND_JOINT_INDEX_FINGER_TIP, Transform3D(Basis.IDENTITY, Vector3(0.19, 1.04, -0.48)))
-	ht.set_hand_joint_flags(XRHandTracker.HAND_JOINT_INDEX_FINGER_TIP, 0)
-	var invalid_tip_pose: Dictionary = plat.sample_input_pose(ZenoEnums.Hand.RIGHT, dummy_ctrl, ZenoEnums.InputMode.HAND_TRACKING)
-	ht.set_hand_joint_flags(XRHandTracker.HAND_JOINT_PALM, 0)
-	var invalid_palm_pose: Dictionary = plat.sample_input_pose(ZenoEnums.Hand.RIGHT, dummy_ctrl, ZenoEnums.InputMode.HAND_TRACKING)
-	_assert_true(
-		"HAND-RAY",
-		not bool(invalid_tip_pose["pinch"]) and not bool(invalid_palm_pose["tracked"]),
-		"Hand Tracking rejects joints without HAND_JOINT_FLAG_POSITION_VALID"
-	)
-
-	ht.set_hand_joint_flags(XRHandTracker.HAND_JOINT_PALM, valid_flags)
-	ht.set_hand_joint_flags(XRHandTracker.HAND_JOINT_INDEX_FINGER_PHALANX_PROXIMAL, 0)
-	ht.set_hand_joint_transform(XRHandTracker.HAND_JOINT_PALM, Transform3D(Basis.IDENTITY, Vector3(NAN, NAN, NAN)))
-	var nan_pose: Dictionary = plat.sample_input_pose(ZenoEnums.Hand.RIGHT, dummy_ctrl, ZenoEnums.InputMode.HAND_TRACKING)
-	var nan_ray: Dictionary = plat.get_ui_pointer_ray(ZenoEnums.Hand.RIGHT, dummy_ctrl, ZenoEnums.InputMode.HAND_TRACKING, head_xform)
-	_assert_true(
-		"HAND-RAY",
-		not bool(nan_pose["tracked"]) and not bool(nan_ray["valid"]),
-		"Hand Tracking rejects non-finite (NaN) XR joint transforms"
-	)
-
-	ht.set_hand_joint_transform(XRHandTracker.HAND_JOINT_PALM, Transform3D(rotated_palm, Vector3(0.20, 1.00, -0.40)))
-	ht.set_hand_joint_flags(XRHandTracker.HAND_JOINT_PALM, valid_flags)
-	ht.hand_tracking_source = XRHandTracker.HAND_TRACKING_SOURCE_CONTROLLER
-	_assert_true(
-		"MENU-INPUT",
-		plat.get_hand_tracker(ZenoEnums.Hand.RIGHT) == null \
-			and plat.resolve_menu_input_mode(dummy_left, dummy_ctrl, ZenoEnums.InputMode.CONTROLLER) == ZenoEnums.InputMode.CONTROLLER,
-		"Controller-synthesized XRHandTracker (HAND_TRACKING_SOURCE_CONTROLLER) is ignored"
-	)
-
 	XRServer.remove_tracker(ht)
+
+	_assert_true(
+		"CONTROLLER-ONLY",
+		not bool(ProjectSettings.get_setting("xr/openxr/extensions/hand_tracking", true)),
+		"project.godot disables the OpenXR hand-tracking extension"
+	)
+	var amap := load("res://openxr_action_map.tres") as OpenXRActionMap
+	var no_hand_profile := amap != null
+	if amap != null:
+		for ip in amap.interaction_profiles:
+			if String((ip as OpenXRInteractionProfile).interaction_profile_path).contains("hand_interaction"):
+				no_hand_profile = false
+	var presets_txt := FileAccess.get_file_as_string("res://export_presets.cfg")
+	_assert_true(
+		"CONTROLLER-ONLY",
+		no_hand_profile and presets_txt.contains("pico_xr_features/hand_tracking=false") \
+			and presets_txt.contains("meta_xr_features/hand_tracking=0") \
+			and not presets_txt.contains("hand_tracking=true"),
+		"OpenXR action map has no hand-interaction profile and both Android presets ship with hand tracking off"
+	)
+
+	# Desktop simulator: the controller ray is always valid and points down the controller's -Z.
+	plat.is_xr_active = false
+	var sim_ray: Dictionary = plat.get_ui_pointer_ray(ZenoEnums.Hand.RIGHT, dummy_ctrl)
+	_assert_true(
+		"CONTROLLER-ONLY",
+		bool(sim_ray["valid"]) and String(sim_ray["source"]) == "controller" and (sim_ray["dir"] as Vector3).z < -0.9,
+		"Controller pointer ray aims along the controller's forward axis"
+	)
+	plat.is_xr_active = true
 	dummy_left.free()
 	dummy_ctrl.free()
 	plat.free()
@@ -302,7 +273,10 @@ func test_ex01_board_smash() -> void:
 	var bs := BoardSmashMechanic.new()
 	bs.setup(ZenoEnums.ExerciseId.BOARD_SMASH, ComfortProfile.create_default(), BodyFrame.new(), DifficultyPreset.create_for_tier(ZenoEnums.DifficultyTier.STANDARD), ZenoEnums.HandMode.BOTH_HANDS, arena)
 	bs.update_mechanic(0.25, Vector3(0, 0.25, 0), Vector3(0, 0, 1), 0.0, Vector3(-0.2, 0, 0.2), Vector3(-0.2, 0, 0.2), 0.0, Vector3(0.2, 0, 0.2), Vector3(0.2, 0, 0.2), 0.0, 0.0, 0.0)
-	var b_pos := bs._curr_pos_spec
+	# Hands pulled back into the lap first, so the striking hand is armed.
+	var lap := Vector3(0.0, -0.40, 0.05)
+	bs.update_mechanic(0.016, Vector3(0, 0.25, 0), Vector3(0, 0, 1), 0.0, lap, lap, 0.0, lap, lap, 0.0, 0.0, 0.0)
+	var b_pos := bs._hit_pos_spec
 	var l_handle := Vector3(b_pos.x, b_pos.y, 0.16)
 	var l_tip_prev := Vector3(b_pos.x - 0.14, b_pos.y + 0.16, b_pos.z)
 	var l_tip_curr := Vector3(b_pos.x + 0.14, b_pos.y - 0.16, b_pos.z)
@@ -312,6 +286,39 @@ func test_ex01_board_smash() -> void:
 	bs.clear_arena()
 	arena.free()
 	_assert_true("EX-01-STRIKE", bs_ok, "Live BoardSmashMechanic shatters board via bare-hand strike kinematics")
+
+	# Static boards + real punches: a slow push or a hand parked at the board never breaks it;
+	# pulling back and punching at speed does.
+	var arena_p := Node3D.new()
+	var bp := BoardSmashMechanic.new()
+	bp.setup(ZenoEnums.ExerciseId.BOARD_SMASH, ComfortProfile.create_default(), BodyFrame.new(), DifficultyPreset.create_for_tier(ZenoEnums.DifficultyTier.STANDARD), ZenoEnums.HandMode.BOTH_HANDS, arena_p)
+	_bs_frame(bp, 0.25, lap, lap, 0.0)
+	var spot := bp._hit_pos_spec
+	_bs_frame(bp, 0.5, lap, lap, 0.0)
+	var static_ok := bp._active_board != null and bp._hit_pos_spec.is_equal_approx(spot)
+	var armed_after_pullback := bp.is_hand_armed(bp._active_hand)
+	var near := spot - Vector3(0.0, 0.0, 0.25)
+	var contact := spot - Vector3(0.0, 0.0, ZenoGeometry.HAND_STRIKE_REACH_M)
+	_bs_frame(bp, 0.016, near, contact, 0.20)
+	var slow_rejected := bp._active_board != null and bp._tracker().hits == 0 and not bp.is_hand_armed(bp._active_hand)
+	_bs_frame(bp, 0.016, near, contact, 1.6)
+	var parked_rejected := bp._active_board != null and bp._tracker().hits == 0
+	_bs_frame(bp, 0.016, lap, lap, 0.0)
+	_bs_frame(bp, 0.016, near, contact, 1.6)
+	var punch_ok := bp._active_board == null and bp._tracker().hits == 1
+	bp.clear_arena()
+	arena_p.free()
+	_assert_true("EX-01-STATIC", static_ok and armed_after_pullback, "Board Smash boards stay still at their strike spot (they never travel into the hand)")
+	_assert_true("EX-01-PUNCH", slow_rejected, "A slow push into the board does not break it and disarms that hand")
+	_assert_true("EX-01-PUNCH", parked_rejected and punch_ok, "A hand left at the board must pull back; pulling back and punching at speed breaks it")
+
+## One Board Smash frame: the active hand moves prev -> curr at `speed`, the other hand rests in the lap.
+func _bs_frame(bs: BoardSmashMechanic, dt: float, prev: Vector3, curr: Vector3, speed: float) -> void:
+	var lap := Vector3(0.0, -0.40, 0.05)
+	if bs._active_hand == ZenoEnums.Hand.LEFT:
+		bs.update_mechanic(dt, Vector3(0, 0.25, 0), Vector3(0, 0, 1), 0.0, prev, curr, speed, lap, lap, 0.0, 0.0, 0.0)
+	else:
+		bs.update_mechanic(dt, Vector3(0, 0.25, 0), Vector3(0, 0, 1), 0.0, lap, lap, 0.0, prev, curr, speed, 0.0, 0.0)
 
 func test_ex02_wide_split() -> void:
 	var t := MechanicsMath.wide_split_compute_targets(0.40, 0.60, 0.75, 20.0)
@@ -413,6 +420,23 @@ func test_ex04_orbit_flow() -> void:
 		var pos_r := orb.sample_ring_point_spec(orb._center_r_spec, preset.orbit_radius_m, PI - phase)
 		orb.update_mechanic(0.08, Vector3(0, 0.25, 0), Vector3(0, 0, 1), 0.0, pos_l, pos_l, 0.4, pos_r, pos_r, 0.4, 0.0, 0.0)
 	var orb_hits := orb._tracker().hits
+	var pans_ok := true
+	for i in range(2):
+		var pan: HandpanProp = orb.handpans[i]
+		var c_spec := orb._center_l_spec if i == 0 else orb._center_r_spec
+		pans_ok = pans_ok and pan != null and pan.model_loaded and pan.tinted_surfaces == HandpanProp.TONE_FIELDS and pan.mirrored == (i == 1)
+		if pan == null:
+			continue
+		for k in range(HandpanProp.TONE_FIELDS):
+			var rel := bf.from_godot_world(pan.get_field_world(k)) - c_spec
+			var p2 := Vector2(rel.dot(orb._u_axis_spec), rel.dot(orb._v_axis_spec))
+			pans_ok = pans_ok and absf(p2.length() - preset.orbit_radius_m) < 0.01 \
+				and absf(angle_difference(atan2(p2.y, p2.x), HandpanProp.field_angle(k))) < 0.02 \
+				and absf(rel.dot(orb._n_axis_spec) + HandpanProp.PALM_CLEARANCE_M) < 0.006
+	_assert_true("HANDPAN", pans_ok, "Orbit Flow: a Handpan.glb under each ring, 8 hand-tinted tone fields on the traced circle at 45 deg steps, %.2f m below the hand plane; the right pan is mirrored" % HandpanProp.PALM_CLEARANCE_M)
+	var pl: HandpanProp = orb.handpans[0]
+	var pr: HandpanProp = orb.handpans[1]
+	_assert_true("HANDPAN-NOTE", orb.notes_played >= 6 and orb.last_note >= 0 and pl != null and pr != null and pl.strike_count == pr.strike_count and pl.strike_count >= 6, "Stroking along the rings strikes tone fields (%d notes); mirrored hands hit the same note together, so each note plays once" % orb.notes_played)
 	orb.clear_arena()
 	arena.free()
 	_assert_true("EX-04-TILT", orb_hits >= 1, "Mirrored outward sweep along tilted Zen rings completes circle and scores")
@@ -463,6 +487,37 @@ func test_ex05_wrist_twist() -> void:
 		wt.update_mechanic(0.016, Vector3(0, 0.25, 0), Vector3(0, 0, 1), 0.0, hl + lift, hl + lift, 0.0, hr + lift, hr + lift, 0.0, wt._target_deg_for(ZenoEnums.Hand.LEFT), wt._target_deg_for(ZenoEnums.Hand.RIGHT))
 	_assert_true("EX-05-DRIFT", wt._tracker().hits == swing_before, "Swinging the whole arm 30 cm during a rep is still rejected")
 	wt.clear_arena()
+	# Tessen fans + per-hand lock: a wrist that reached its marker can relax; the other finishes.
+	var tf := WristTwistMechanic.new()
+	tf.setup(ZenoEnums.ExerciseId.WRIST_TWIST, ComfortProfile.create_default(), BodyFrame.new(), DifficultyPreset.create_for_tier(ZenoEnums.DifficultyTier.STANDARD), ZenoEnums.HandMode.BOTH_HANDS, wt_arena)
+	var fans_ok := tf._left_dial.is_empty() and tf._right_dial.is_empty()
+	for i in range(2):
+		var fan: TessenProp = tf.fans[i]
+		var gh: TessenProp = tf.ghost_fans[i]
+		fans_ok = fans_ok and fan != null and fan.model_loaded and not fan.is_ghost and fan.tinted_surfaces >= 2 \
+			and fan.accent_color.is_equal_approx(WristTwistMechanic.DIAL_LEFT_COL if i == 0 else WristTwistMechanic.DIAL_RIGHT_COL) \
+			and gh != null and gh.is_ghost and is_equal_approx(gh.open_deg, TessenProp.OPEN_MAX_DEG) \
+			and absf(fan.get_rib_angle_deg(TessenProp.RIB_COUNT - 1) - fan.open_deg * 0.5) < 0.5
+	_assert_true("TESSEN-PROPS", fans_ok, "Wrist Twist: an iron Tessen.glb fan in each hand (11 ribs spread by the script, rivet + leaf edge tinted Mint / Amber) and a translucent full-open ghost fan at the target")
+	var fl := Vector3(-0.22, -0.02, 0.46)
+	var fr := Vector3(0.22, -0.02, 0.46)
+	var tl := tf._target_deg_for(ZenoEnums.Hand.LEFT)
+	var tr := tf._target_deg_for(ZenoEnums.Hand.RIGHT)
+	var open_half := 0.0
+	for f in range(20):
+		tf.update_mechanic(0.016, Vector3(0, 0.25, 0), Vector3(0, 0, 1), 0.0, fl, fl, 0.0, fr, fr, 0.0, 0.0, tr * 0.5 if f < 4 else tr)
+		if f == 3:
+			open_half = tf.fans[1].open_deg
+	var right_locked := tf.is_hand_locked(ZenoEnums.Hand.RIGHT) and not tf.is_hand_locked(ZenoEnums.Hand.LEFT)
+	var hits0 := tf._tracker().hits
+	# The locked right wrist now relaxes back to neutral and even drifts 25 cm: still locked.
+	for _f in range(30):
+		tf.update_mechanic(0.016, Vector3(0, 0.25, 0), Vector3(0, 0, 1), 0.0, fl, fl, 0.0, fr + Vector3(0, -0.25, 0), fr + Vector3(0, -0.25, 0), 0.0, 0.0, 0.0)
+	var stays := tf.is_hand_locked(ZenoEnums.Hand.RIGHT) and absf(tf.fans[1].roll_deg - tr) < 0.01 and is_equal_approx(tf.fans[1].open_deg, TessenProp.OPEN_MAX_DEG) and tf._tracker().hits == hits0
+	for _f in range(20):
+		tf.update_mechanic(0.016, Vector3(0, 0.25, 0), Vector3(0, 0, 1), 0.0, fl, fl, 0.0, fr, fr, 0.0, tl, 0.0)
+	_assert_true("TESSEN-LOCK", right_locked and stays and tf._tracker().hits == hits0 + 1 and tf.fan_snaps >= 2 and open_half > TessenProp.OPEN_MIN_DEG + 20.0, "The fan opens as the wrist turns (%.0f deg at half way); a wrist on its marker locks (fan snaps fully open and stays there while that hand relaxes), and the rep scores when the other wrist arrives" % open_half)
+	tf.clear_arena()
 	wt_arena.free()
 
 	# Rigged textured hand replaces the debug spheres and curls its fingers.
@@ -473,150 +528,18 @@ func test_ex05_wrist_twist() -> void:
 	hv.set_target_curls(PackedFloat32Array(ZenoHandVisual.FIST_CURLS))
 	hv.step_curls(1.0)
 	_assert_true("HAND-MODEL", hv.model_loaded and hv_left.model_loaded and hv.get_curl(2) > 0.95, "Hand_textured.glb loads for both hands and curls into a fist")
-	_verify_hand_tracking_upright_orientation(hv, hv_left)
+	# Controllers: the hand wraps the grip in a thumb-up fist, palm just behind the aim origin.
+	var aim := Transform3D(Basis.IDENTITY, Vector3(0.2, 1.0, -0.4))
+	hv.place_from_controller(aim.origin, aim.basis)
+	hv_left.place_from_controller(aim.origin - Vector3(0.4, 0, 0), aim.basis)
+	_assert_true(
+		"HAND-MODEL",
+		hv.transform.origin.distance_to(aim.origin) < 0.12 and hv_left.transform.origin.distance_to(aim.origin - Vector3(0.4, 0, 0)) < 0.12 \
+			and not hv.has_method("place_from_palm"),
+		"Hands follow the controller grip only (no hand-tracking palm placement)"
+	)
 	hv.free()
 	hv_left.free()
-
-func _verify_hand_tracking_upright_orientation(hv_right: ZenoHandVisual, hv_left: ZenoHandVisual) -> void:
-	var plat: Node = load("res://autoload/platform.gd").new()
-	plat.is_xr_active = true
-	var ctrl_l := XRController3D.new()
-	ctrl_l.tracker = &"left_hand"
-	var ctrl_r := XRController3D.new()
-	ctrl_r.tracker = &"right_hand"
-	var oxr_to_godot_ht := Basis(Quaternion(0.0, -sqrt(0.5), sqrt(0.5), 0.0))
-	var pos_ori_flags := XRHandTracker.HAND_JOINT_FLAG_POSITION_VALID | XRHandTracker.HAND_JOINT_FLAG_ORIENTATION_VALID
-
-	var ht_l := XRHandTracker.new()
-	ht_l.name = &"/user/hand_tracker/left"
-	ht_l.hand = XRPositionalTracker.TRACKER_HAND_LEFT
-	ht_l.has_tracking_data = true
-	ht_l.hand_tracking_source = XRHandTracker.HAND_TRACKING_SOURCE_UNOBSTRUCTED
-	var ht_r := XRHandTracker.new()
-	ht_r.name = &"/user/hand_tracker/right"
-	ht_r.hand = XRPositionalTracker.TRACKER_HAND_RIGHT
-	ht_r.has_tracking_data = true
-	ht_r.hand_tracking_source = XRHandTracker.HAND_TRACKING_SOURCE_UNOBSTRUCTED
-	XRServer.add_tracker(ht_l)
-	XRServer.add_tracker(ht_r)
-
-	# 1. Humanoid-adjusted palm basis fallback (Godot 4.3+ OpenXRHandTrackingExtension convention):
-	#    Flat palm-down (OpenXR Identity -> fingers -Z, back +Y) and 45 deg inspecting-palms pose.
-	ht_l.set_hand_joint_flags(XRHandTracker.HAND_JOINT_PALM, pos_ori_flags)
-	ht_r.set_hand_joint_flags(XRHandTracker.HAND_JOINT_PALM, pos_ori_flags)
-	ht_l.set_hand_joint_transform(XRHandTracker.HAND_JOINT_PALM, Transform3D(Basis.IDENTITY * oxr_to_godot_ht, Vector3(-0.18, 1.0, -0.40)))
-	ht_r.set_hand_joint_transform(XRHandTracker.HAND_JOINT_PALM, Transform3D(Basis.IDENTITY * oxr_to_godot_ht, Vector3(0.18, 1.0, -0.40)))
-	var pd_l: Dictionary = plat.sample_input_pose(ZenoEnums.Hand.LEFT, ctrl_l, ZenoEnums.InputMode.HAND_TRACKING)
-	var pd_r: Dictionary = plat.sample_input_pose(ZenoEnums.Hand.RIGHT, ctrl_r, ZenoEnums.InputMode.HAND_TRACKING)
-	var bl_down: Basis = pd_l["basis_world"]
-	var br_down: Basis = pd_r["basis_world"]
-	_assert_true(
-		"HAND-TRACK-POSE",
-		(-bl_down.z).distance_to(Vector3.FORWARD) < 0.01 and bl_down.y.distance_to(Vector3.UP) < 0.01 \
-			and (-br_down.z).distance_to(Vector3.FORWARD) < 0.01 and br_down.y.distance_to(Vector3.UP) < 0.01 \
-			and absf(float(pd_r["roll_deg"]) - (-90.0)) < 0.5 and absf(float(pd_l["roll_deg"]) - 90.0) < 0.5,
-		"Godot humanoid XRHandTracker palm-down pose maps to forward fingers (-Z), dorsal up (+Y), and ±90 deg roll"
-	)
-
-	var inspect_oxr := Basis(Vector3.RIGHT, Vector3(0.0, -sqrt(0.5), -sqrt(0.5)), Vector3(0.0, -sqrt(0.5), sqrt(0.5)))
-	ht_l.set_hand_joint_transform(XRHandTracker.HAND_JOINT_PALM, Transform3D(inspect_oxr * oxr_to_godot_ht, Vector3(-0.16, 1.08, -0.36)))
-	ht_r.set_hand_joint_transform(XRHandTracker.HAND_JOINT_PALM, Transform3D(inspect_oxr * oxr_to_godot_ht, Vector3(0.16, 1.08, -0.36)))
-	var insp_l: Basis = plat.sample_input_pose(ZenoEnums.Hand.LEFT, ctrl_l, ZenoEnums.InputMode.HAND_TRACKING)["basis_world"]
-	var insp_r: Basis = plat.sample_input_pose(ZenoEnums.Hand.RIGHT, ctrl_r, ZenoEnums.InputMode.HAND_TRACKING)["basis_world"]
-	_assert_true(
-		"HAND-TRACK-POSE",
-		(-insp_l.y).z > 0.65 and (-insp_r.y).z > 0.65 and (-insp_l.z).y > 0.65 and (-insp_r.z).y > 0.65,
-		"Inspecting hands at 45 deg keeps palms facing the player (+Z) and fingers pointing up-forward (never flipped)"
-	)
-
-	# 2. Full 3D wrist + knuckle anatomical palm triangle (even with POSITION_VALID only):
-	#    Verify palm-down, palm-up, and outward 55 deg Wrist Twist roll on both ZenoHandVisual models.
-	var pos_only := XRHandTracker.HAND_JOINT_FLAG_POSITION_VALID
-	for j in [
-		XRHandTracker.HAND_JOINT_PALM,
-		XRHandTracker.HAND_JOINT_WRIST,
-		XRHandTracker.HAND_JOINT_INDEX_FINGER_PHALANX_PROXIMAL,
-		XRHandTracker.HAND_JOINT_MIDDLE_FINGER_PHALANX_PROXIMAL,
-		XRHandTracker.HAND_JOINT_PINKY_FINGER_PHALANX_PROXIMAL
-	]:
-		ht_l.set_hand_joint_flags(j, pos_only)
-		ht_r.set_hand_joint_flags(j, pos_only)
-
-	var set_knuckles := func(ht: XRHandTracker, is_left: bool, center: Vector3, oxr_b: Basis) -> void:
-		var idx_sign := 1.0 if is_left else -1.0
-		ht.set_hand_joint_transform(XRHandTracker.HAND_JOINT_PALM, Transform3D(Basis.IDENTITY, center))
-		ht.set_hand_joint_transform(XRHandTracker.HAND_JOINT_WRIST, Transform3D(Basis.IDENTITY, center + oxr_b * Vector3(0.0, 0.0, 0.045)))
-		ht.set_hand_joint_transform(XRHandTracker.HAND_JOINT_MIDDLE_FINGER_PHALANX_PROXIMAL, Transform3D(Basis.IDENTITY, center + oxr_b * Vector3(0.0, 0.0, -0.045)))
-		ht.set_hand_joint_transform(XRHandTracker.HAND_JOINT_INDEX_FINGER_PHALANX_PROXIMAL, Transform3D(Basis.IDENTITY, center + oxr_b * Vector3(0.030 * idx_sign, 0.0, -0.042)))
-		ht.set_hand_joint_transform(XRHandTracker.HAND_JOINT_PINKY_FINGER_PHALANX_PROXIMAL, Transform3D(Basis.IDENTITY, center + oxr_b * Vector3(-0.035 * idx_sign, 0.0, -0.038)))
-
-	# Palm-up (supinated: back of hand -Y, fingers -Z -> OpenXR basis rotated 180 deg around Z)
-	var palm_up_oxr := Basis(Vector3.BACK, PI)
-	set_knuckles.call(ht_l, true, Vector3(-0.18, 1.0, -0.40), palm_up_oxr)
-	set_knuckles.call(ht_r, false, Vector3(0.18, 1.0, -0.40), palm_up_oxr)
-	var up_l: Dictionary = plat.sample_input_pose(ZenoEnums.Hand.LEFT, ctrl_l, ZenoEnums.InputMode.HAND_TRACKING)
-	var up_r: Dictionary = plat.sample_input_pose(ZenoEnums.Hand.RIGHT, ctrl_r, ZenoEnums.InputMode.HAND_TRACKING)
-	var skel_l_xf := hv_left._model_root.transform
-	var skel_r_xf := hv_right._model_root.transform
-	var n_s: Node = hv_left._skeleton
-	while n_s != null and n_s != hv_left._model_root:
-		if n_s is Node3D:
-			skel_l_xf = skel_l_xf * (n_s as Node3D).transform
-		n_s = n_s.get_parent()
-	n_s = hv_right._skeleton
-	var inner_r := Transform3D.IDENTITY
-	while n_s != null and n_s != hv_right._model_root:
-		if n_s is Node3D:
-			inner_r = (n_s as Node3D).transform * inner_r
-		n_s = n_s.get_parent()
-	skel_r_xf = hv_right._model_root.transform * inner_r
-	var inner_l := Transform3D.IDENTITY
-	n_s = hv_left._skeleton
-	while n_s != null and n_s != hv_left._model_root:
-		if n_s is Node3D:
-			inner_l = (n_s as Node3D).transform * inner_l
-		n_s = n_s.get_parent()
-	skel_l_xf = hv_left._model_root.transform * inner_l
-
-	var pose_xf_l := Transform3D(up_l["basis_world"] as Basis, up_l["origin_world"] as Vector3)
-	var pose_xf_r := Transform3D(up_r["basis_world"] as Basis, up_r["origin_world"] as Vector3)
-	var thumb_rest_l := hv_left._skeleton.get_bone_global_rest(hv_left._skeleton.find_bone("Bone.004_end_017")).origin
-	var pinky_rest_l := hv_left._skeleton.get_bone_global_rest(hv_left._skeleton.find_bone("Bone.016_end_021")).origin
-	var thumb_rest_r := hv_right._skeleton.get_bone_global_rest(hv_right._skeleton.find_bone("Bone.004_end_017")).origin
-	var pinky_rest_r := hv_right._skeleton.get_bone_global_rest(hv_right._skeleton.find_bone("Bone.016_end_021")).origin
-	var thumb_w_l := pose_xf_l * (skel_l_xf * thumb_rest_l)
-	var pinky_w_l := pose_xf_l * (skel_l_xf * pinky_rest_l)
-	var thumb_w_r := pose_xf_r * (skel_r_xf * thumb_rest_r)
-	var pinky_w_r := pose_xf_r * (skel_r_xf * pinky_rest_r)
-	var marker_w_l := pose_xf_l * hv_left.side_marker.position
-	var marker_w_r := pose_xf_r * hv_right.side_marker.position
-	_assert_true(
-		"HAND-TRACK-POSE",
-		marker_w_l.y < (up_l["origin_world"] as Vector3).y - 0.015 \
-			and marker_w_r.y < (up_r["origin_world"] as Vector3).y - 0.015 \
-			and thumb_w_l.x < pinky_w_l.x - 0.08 \
-			and thumb_w_r.x > pinky_w_r.x + 0.08,
-		"Palm-up 3D knuckles place back-of-hand markers underneath and thumbs outward on both hands"
-	)
-
-	# Outward 55 deg roll from neutral thumb-up handshake (left -55 deg, right +55 deg)
-	var out_l_oxr := Basis(Vector3.BACK, deg_to_rad(55.0)) * ZenoHandVisual.aim_to_palm_basis(Basis.IDENTITY, true)
-	var out_r_oxr := Basis(Vector3.BACK, deg_to_rad(-55.0)) * ZenoHandVisual.aim_to_palm_basis(Basis.IDENTITY, false)
-	set_knuckles.call(ht_l, true, Vector3(-0.20, 0.98, -0.44), out_l_oxr)
-	set_knuckles.call(ht_r, false, Vector3(0.20, 0.98, -0.44), out_r_oxr)
-	var roll_out_l := float(plat.sample_input_pose(ZenoEnums.Hand.LEFT, ctrl_l, ZenoEnums.InputMode.HAND_TRACKING)["roll_deg"])
-	var roll_out_r := float(plat.sample_input_pose(ZenoEnums.Hand.RIGHT, ctrl_r, ZenoEnums.InputMode.HAND_TRACKING)["roll_deg"])
-	_assert_true(
-		"HAND-TRACK-POSE",
-		absf(roll_out_l - (-55.0)) < 1.0 and absf(roll_out_r - 55.0) < 1.0,
-		"Hand-tracked Wrist Twist roll reads -55 deg (left) and +55 deg (right) when thumbs turn outward"
-	)
-
-	XRServer.remove_tracker(ht_l)
-	XRServer.remove_tracker(ht_r)
-	ctrl_l.free()
-	ctrl_r.free()
-	plat.free()
 
 func test_ex06_torso_twist() -> void:
 	var info := MechanicsMath.torso_twist_target(50.0, 0.85, 1.0, 1.25, 55.0)
@@ -646,7 +569,7 @@ func test_ex07_horizon_gaze() -> void:
 	for _k in range(22):
 		hg.update_mechanic(0.05, shifted_head, direct_fwd, 12.0, Vector3.ZERO, Vector3.ZERO, 0.0, Vector3.ZERO, Vector3.ZERO, 0.0, 0.0, 0.0)
 	var hg_hits := hg._tracker().hits
-	var needs_hands := hg.requires_hand_tracking()
+	var needs_hands := hg.requires_hands()
 	hg.clear_arena()
 	arena.free()
 	_assert_true("EX-07-6DOF", not needs_hands and hg_hits == 1, "Horizon Gaze does not require controllers/hands and scores cleanly after 6DoF chair shift")
@@ -807,7 +730,10 @@ func _spam_run_directional(m: DirectionalTwoSetMechanic, id: int, mode: String, 
 			u = 0.5 + sin(t * TAU * 4.0) * 0.15
 		elif mode == "fast":
 			u = 0.5 - 0.5 * cos(t * TAU * 3.0)
-		var l := _spam_poly(lw, u)
+		var u_l := u
+		if mode == "lag":
+			u_l = 0.5 - 0.5 * cos(maxf(0.0, t - 0.3) * PI / 1.1)
+		var l := _spam_poly(lw, u_l)
 		var r := _spam_poly(rw, u)
 		m.update_mechanic(_SPAM_DT, Vector3(0, 0.25, 0), Vector3(0, 0, 1), 0.0, pl, l, 0.0, pr, r, 0.0, 0.0, 0.0)
 		pl = l
@@ -817,7 +743,8 @@ func _spam_run_directional(m: DirectionalTwoSetMechanic, id: int, mode: String, 
 	arena.free()
 	return n
 
-## mode: "tiny" (5 cm circles at the centre), "wiggle" (back-and-forth arc), "honest" (full ring at 0.6 Hz)
+## mode: "tiny" (5 cm circles at the centre), "wiggle" (back-and-forth arc), "honest" (full ring at 0.6 Hz),
+## "offset" (both arms circle together but the right arm lags 0.35 turn), "one_arm" (left circles, right holds still)
 func _spam_run_circles(mode: String, secs: float) -> int:
 	var arena := Node3D.new()
 	var ac := ArmCirclesMechanic.new()
@@ -834,8 +761,13 @@ func _spam_run_circles(mode: String, secs: float) -> int:
 		var a := PI * 0.5 - t * TAU * hz
 		if mode == "wiggle":
 			a = PI * 0.5 + sin(t * TAU * 2.0) * 1.2
+		var a_r := a
+		if mode == "offset":
+			a_r = a + TAU * 0.35
+		elif mode == "one_arm":
+			a_r = PI * 0.5
 		var ol := ac.get_plane_u(true) * cos(a) * rad + Vector3.UP * sin(a) * rad
-		var orr := ac.get_plane_u(false) * cos(a) * rad + Vector3.UP * sin(a) * rad
+		var orr := ac.get_plane_u(false) * cos(a_r) * rad + Vector3.UP * sin(a_r) * rad
 		ac.update_mechanic(_SPAM_DT, Vector3(0, 0.25, 0), Vector3(0, 0, 1), 0.0, pl, cl + ol, 0.0, pr, cr + orr, 0.0, 0.0, 0.0)
 		pl = cl + ol
 		pr = cr + orr
@@ -852,6 +784,8 @@ func test_two_set_anti_spam() -> void:
 	]
 	for pair in pairs:
 		var title := ZenoEnums.get_exercise_title(pair[1])
+		var lagged := _spam_run_directional(pair[0].new(), pair[1], "lag", 13.25)
+		_assert_true("TWO-HAND-SYNC", lagged == 6, "%s: both hands moving together score every rep even when the left hand trails by 0.3 s (got %d / 6)" % [ZenoEnums.get_exercise_title(pair[1]), lagged])
 		var jiggle := _spam_run_directional(pair[0].new(), pair[1], "jiggle", 10.0)
 		var fast := _spam_run_directional(pair[0].new(), pair[1], "fast", 10.0)
 		var honest := _spam_run_directional(pair[0].new(), pair[1], "honest", 13.25)
@@ -862,54 +796,115 @@ func test_two_set_anti_spam() -> void:
 	var honest_c := _spam_run_circles("honest", 10.0)
 	_assert_true("ANTI-SPAM", tiny == 0 and wiggle == 0, "Arm Circles: tiny centre circles and back-and-forth wiggles score 0 reps (got %d / %d)" % [tiny, wiggle])
 	_assert_true("ANTI-SPAM", honest_c >= 5, "Arm Circles: full circles on the ring at 0.6 Hz count (got %d)" % honest_c)
+	var offset_c := _spam_run_circles("offset", 10.0)
+	var one_arm := _spam_run_circles("one_arm", 10.0)
+	_assert_true("ARM-CIRCLES-SYNC", offset_c >= honest_c - 1 and one_arm == 0, "Arm Circles: both arms circling together count even when out of phase by 0.35 turn (%d vs %d in phase), but one arm circling alone scores 0 (got %d)" % [offset_c, honest_c, one_arm])
 
-func _pg_hold(g: ZenoPauseGesture, secs: float, lp: Vector3, ld: Vector3, rp: Vector3, rd: Vector3) -> int:
-	var fires := 0
-	for _f in range(int(secs / 0.02)):
-		if g.step(0.02, true, lp, ld, rp, rd):
-			fires += 1
-	return fires
+func test_held_props_in_grip() -> void:
+	# Fist grip: thumb-up controller hold, grip axis out of the thumb side, fingers wrap the handle.
+	var aim := Transform3D(Basis.IDENTITY, Vector3(0.25, 1.0, -0.4))
+	var clear_ok := true
+	var axis_ok := true
+	for left in [false, true]:
+		var hv := ZenoHandVisual.new()
+		hv.setup(left)
+		hv.set_target_curls(PackedFloat32Array(ZenoHandVisual.GRIP_CURLS))
+		hv.step_curls(1.0)
+		hv.place_from_controller(aim.origin, aim.basis)
+		var g := hv.get_grip_world()
+		axis_ok = axis_ok and g.basis.y.dot(Vector3.UP) > 0.95 and g.basis.z.dot(Vector3.BACK) > 0.95 and absf(g.basis.determinant() - 1.0) < 0.01
+		# No finger joint inside a 1.1 cm handle, and the fingers actually wrap it (all within 5 cm).
+		var off := ZenoHandVisual.GRIP_OFFSET * Vector3(-1.0 if left else 1.0, 1.0, 1.0)
+		var pts := hv.get_finger_points_local()
+		clear_ok = clear_ok and pts.size() >= 16
+		for p in pts:
+			var rel: Vector3 = p - off
+			var radial := Vector2(rel.y, rel.z).length()
+			if radial < 0.011 or radial > 0.05:
+				clear_ok = false
+		hv.free()
+	_assert_true("GRIP-HOLD", axis_ok and clear_ok, "ZenoHandVisual.get_grip_world(): thumb-up hold gives a grip axis out of the thumb side (+Y) facing the player (+Z); at GRIP_CURLS every finger joint wraps the grip axis between 1.1 and 5 cm (no finger inside the handle)")
 
-func test_hand_tracking_pause_gesture() -> void:
-	# Time-out T: left hand flat on top (fingers to the right), right fingertips touching its palm from below.
-	var top_p := Vector3(0.0, 0.15, 0.32)
-	var top_d := Vector3(1.0, 0.0, 0.0)
-	var stem_p := Vector3(0.0, 0.03, 0.32)
-	var stem_d := Vector3(0.0, 1.0, 0.0)
-	var g := ZenoPauseGesture.new()
-	var early := _pg_hold(g, 0.40, top_p, top_d, stem_p, stem_d)
-	var fired := _pg_hold(g, 0.30, top_p, top_d, stem_p, stem_d)
-	_assert_true("PAUSE-GESTURE", early == 0 and fired == 1, "Time-out T held 0.40 s does not pause yet; reaching 0.50 s pauses exactly once")
-	var mirrored := ZenoPauseGesture.is_time_out_pose(stem_p, stem_d, top_p, Vector3(-1.0, 0.0, 0.0))
-	_assert_true("PAUSE-GESTURE", mirrored, "Either hand can be the stem of the T (mirrored pose accepted)")
-	# Held T after firing (e.g. right after resume) never re-pauses until released once.
-	var g2 := ZenoPauseGesture.new()
-	g2.reset(true)
-	var held := _pg_hold(g2, 1.5, top_p, top_d, stem_p, stem_d)
-	var _gap := _pg_hold(g2, 0.1, top_p, top_d, Vector3(0.3, -0.3, 0.3), Vector3(0, 0, 1))
-	var again := _pg_hold(g2, 0.7, top_p, top_d, stem_p, stem_d)
-	_assert_true("PAUSE-GESTURE", held == 0 and again == 1, "A T still held after resuming must be released before it can pause again")
-	# Exercise poses must never look like a T.
-	var cup := ZenoPauseGesture.is_time_out_pose(Vector3(-0.05, 0.02, 0.30), Vector3(0.2, 0.1, 1.0), Vector3(0.05, 0.02, 0.30), Vector3(-0.2, 0.1, 1.0))
-	var curl_top := ZenoPauseGesture.is_time_out_pose(Vector3(-0.18, 0.10, 0.30), Vector3(0, 1, 0.2), Vector3(0.18, 0.10, 0.30), Vector3(0, 1, 0.2))
-	var lap_t := ZenoPauseGesture.is_time_out_pose(Vector3(0.0, -0.30, 0.30), top_d, Vector3(0.0, -0.42, 0.30), stem_d)
-	var apart := ZenoPauseGesture.is_time_out_pose(top_p, top_d, stem_p + Vector3(0.30, 0, 0), stem_d)
-	_assert_true("PAUSE-GESTURE", not cup and not curl_top and not lap_t and not apart, "Chi-orb cup, bicep-curl top, a T in the lap and hands apart are all rejected")
-	var g3 := ZenoPauseGesture.new()
-	var untracked := 0
-	for _f in range(60):
-		if g3.step(0.02, false, top_p, top_d, stem_p, stem_d):
-			untracked += 1
-	_assert_true("PAUSE-GESTURE", untracked == 0, "No pause while either hand is untracked")
+	var prof := ComfortProfile.create_default()
+	var bf := BodyFrame.new()
+	var std := DifficultyPreset.create_for_tier(ZenoEnums.DifficultyTier.STANDARD)
+	var arena := Node3D.new()
+	var grip_l := Transform3D(Basis(Vector3.BACK, deg_to_rad(20.0)), Vector3(-0.3, 1.1, -0.35))
+	var grip_r := Transform3D(Basis(Vector3.BACK, deg_to_rad(-20.0)), Vector3(0.3, 1.1, -0.35))
+	# Swords snap into the fist.
+	var swords_ok := true
+	for cls in [BicepCurlMechanic, LateralRaiseMechanic]:
+		var m: DirectionalTwoSetMechanic = cls.new()
+		m.setup(ZenoEnums.ExerciseId.BICEP_CURL if cls == BicepCurlMechanic else ZenoEnums.ExerciseId.LATERAL_RAISE, prof, bf, std, ZenoEnums.HandMode.BOTH_HANDS, arena)
+		m.hand_grip_world = [grip_l, grip_r]
+		m.update_mechanic(0.016, Vector3(0, 0.25, 0), Vector3(0, 0, 1), 0.0, Vector3.ZERO, Vector3(-0.2, 0, 0.3), 0.0, Vector3.ZERO, Vector3(0.2, 0, 0.3), 0.0, 0.0, 0.0)
+		for i in range(2):
+			var sw: WoodenSwordProp = m.held_swords[i]
+			var g: Transform3D = grip_l if i == 0 else grip_r
+			swords_ok = swords_ok and sw != null and sw.transform.origin.distance_to(g.origin) < 0.001 and sw.transform.basis.y.dot(g.basis.y) > 0.999
+		swords_ok = swords_ok and m.get_hand_pose_override() == MechanicBase.HAND_POSE_GRIP
+		m.clear_arena()
+	# Tessen: pivot in the fist, a locked fan keeps its target roll while the hand relaxes.
+	var wt := WristTwistMechanic.new()
+	wt.setup(ZenoEnums.ExerciseId.WRIST_TWIST, prof, bf, std, ZenoEnums.HandMode.BOTH_HANDS, arena)
+	wt.hand_grip_world = [grip_l, grip_r]
+	wt._update_fans(Vector3(-0.2, 0, 0.3), Vector3(0.2, 0, 0.3), 0.0, 0.0)
+	var fan_r: TessenProp = wt.fans[1]
+	var fan_ok := fan_r != null and fan_r.transform.origin.distance_to(grip_r.origin) < 0.001 and fan_r.transform.basis.y.dot(grip_r.basis.y) > 0.999
+	wt._done_r = true
+	wt._update_fans(Vector3(-0.2, 0, 0.3), Vector3(0.2, 0, 0.3), 0.0, 10.0)
+	var target_r := wt._target_deg_for(ZenoEnums.Hand.RIGHT)
+	fan_ok = fan_ok and fan_r != null and absf(rad_to_deg(-fan_r._fan.rotation.z) - (target_r - 10.0)) < 0.01 and wt.get_hand_pose_override() == MechanicBase.HAND_POSE_GRIP
+	wt.clear_arena()
+	# Bell-rope grips: a held grip sits in the fist with its rope end on the thumb side.
+	var sp := ShoulderPressMechanic.new()
+	sp.setup(ZenoEnums.ExerciseId.SHOULDER_PRESS, prof, bf, std, ZenoEnums.HandMode.BOTH_HANDS, arena)
+	var rope_ok := sp.bell_rig != null
+	if rope_ok:
+		var start_r := sp._get_prime_pos(sp._right_waypoints)
+		var g_r := Transform3D(Basis.IDENTITY, bf.to_godot_world(start_r) + Vector3(0.0, -0.02, 0.0))
+		sp.hand_grip_world = [null, g_r]
+		sp._update_bell_rig(0.016, sp._get_prime_pos(sp._left_waypoints), start_r)
+		sp._update_bell_rig(0.016, sp._get_prime_pos(sp._left_waypoints), start_r)
+		var h_r: Node3D = sp.bell_rig._handles[1]
+		rope_ok = sp.bell_rig.is_handle_attached(ZenoEnums.Hand.RIGHT) and sp.bell_rig.get_handle_world(ZenoEnums.Hand.RIGHT).distance_to(g_r.origin) < 0.001 \
+			and h_r != null and h_r.transform.basis.y.normalized().dot(Vector3.UP) > 0.99 and sp.get_hand_pose_override() == MechanicBase.HAND_POSE_GRIP
+	sp.clear_arena()
+	# Sky Reach: the carried lantern rests on top of the fist instead of swallowing the hand.
+	var sr := SkyReachMechanic.new()
+	sr.setup(ZenoEnums.ExerciseId.SKY_REACH, prof, bf, std, ZenoEnums.HandMode.BOTH_HANDS, arena)
+	var hand_id := sr._active_hand
+	var pick := sr._pickup_pos_spec
+	var g_hand := Transform3D(Basis.IDENTITY, bf.to_godot_world(pick) + Vector3(0.0, -0.03, 0.05))
+	sr.hand_grip_world = [g_hand, null] if hand_id == ZenoEnums.Hand.LEFT else [null, g_hand]
+	for _k in range(3):
+		if hand_id == ZenoEnums.Hand.LEFT:
+			sr.update_mechanic(0.016, Vector3(0, 0.25, 0), Vector3(0, 0, 1), 0.0, pick, pick, 0.0, Vector3(0.3, -0.3, 0.2), Vector3(0.3, -0.3, 0.2), 0.0, 0.0, 0.0)
+		else:
+			sr.update_mechanic(0.016, Vector3(0, 0.25, 0), Vector3(0, 0, 1), 0.0, Vector3(-0.3, -0.3, 0.2), Vector3(-0.3, -0.3, 0.2), 0.0, pick, pick, 0.0, 0.0, 0.0)
+	var lantern_ok := sr._is_carrying and sr._active_lantern != null \
+		and bf.to_godot_world(sr._lantern_pos_spec).distance_to(g_hand.origin + Vector3.UP * SkyReachMechanic.CARRY_ABOVE_FIST_M * sr._active_lantern.scale.y) < 0.002
+	sr.clear_arena()
+	arena.free()
+	_assert_true("GRIP-LANTERN", lantern_ok, "Sky Reach: a carried lantern sits %.2f m above the fist (no lag), so its 0.14 m body never swallows the hand" % SkyReachMechanic.CARRY_ABOVE_FIST_M)
+	_assert_true("GRIP-PROPS", swords_ok and fan_ok and rope_ok, "Held props snap into the fist grip: bokken (Bicep Curl, Lateral Raise), tessen pivot (locked fan keeps target roll on a relaxed wrist) and bell-rope grip (no lag, rope end on the thumb side); all four exercises curl the fingers into HAND_POSE_GRIP (swords %s, fan %s, rope %s)" % [swords_ok, fan_ok, rope_ok])
+
+func test_pause_messages() -> void:
 	ZenoI18n.set_language(ZenoI18n.LANG_EN)
 	var sys_en := ZenoI18n.get_pause_message(ZenoEnums.PauseReason.SYSTEM_MENU)
-	var man_ht_en := ZenoI18n.get_pause_message(ZenoEnums.PauseReason.MANUAL, ZenoEnums.InputMode.HAND_TRACKING)
+	var man_en := ZenoI18n.get_pause_message(ZenoEnums.PauseReason.MANUAL)
+	var lost_en := ZenoI18n.get_pause_message(ZenoEnums.PauseReason.INPUT_LOST)
 	ZenoI18n.set_language(ZenoI18n.LANG_ID)
 	var sys_id := ZenoI18n.get_pause_message(ZenoEnums.PauseReason.SYSTEM_MENU)
-	var man_ht_id := ZenoI18n.get_pause_message(ZenoEnums.PauseReason.MANUAL, ZenoEnums.InputMode.HAND_TRACKING)
+	var man_id := ZenoI18n.get_pause_message(ZenoEnums.PauseReason.MANUAL)
+	var lost_id := ZenoI18n.get_pause_message(ZenoEnums.PauseReason.INPUT_LOST)
 	ZenoI18n.set_language(ZenoI18n.LANG_EN)
 	_assert_true("PAUSE-SYSTEM", sys_en.to_lower().contains("menu") and sys_id.to_lower().contains("menu") and sys_en != sys_id, "System-menu focus loss has its own EN/ID pause message")
-	_assert_true("PAUSE-SYSTEM", man_ht_en.contains("pinch") and man_ht_id.contains("cubit"), "Hand-tracking pause message tells the player to pinch the Resume button")
+	_assert_true(
+		"PAUSE-SYSTEM",
+		lost_en.contains("Controller") and lost_id.contains("kontroler") and not man_en.contains("pinch") and not man_id.contains("cubit"),
+		"Pause messages are controller-only: input loss asks to reconnect the controllers; no pinch instructions"
+	)
 
 func test_round_pacing_wind_down_and_rep_goals() -> void:
 	# Pacing table: only reactive/continuous exercises stay timed.
@@ -977,21 +972,48 @@ func test_exercise_tuning_v11() -> void:
 	var bf := BodyFrame.new()
 	var prof := ComfortProfile.create_default()
 	var std := DifficultyPreset.create_for_tier(ZenoEnums.DifficultyTier.STANDARD)
-	# Board Smash: every board sits on its own hand's side and inside the mid height band.
+	# Board Smash: Cross boards sit across the midline, every other pattern on its own hand's side;
+	# heights stay in their band, depth inside calibrated reach, palm within arm length.
 	var bs := BoardSmashMechanic.new()
 	bs.setup(ZenoEnums.ExerciseId.BOARD_SMASH, prof, bf, std, ZenoEnums.HandMode.BOTH_HANDS, arena)
 	var side_ok := true
 	var height_ok := true
-	for _i in range(80):
+	var reach_ok := true
+	var seen := {}
+	for _i in range(120):
 		bs._spawn_board()
 		var sign := -1.0 if bs._active_hand == ZenoEnums.Hand.LEFT else 1.0
-		side_ok = side_ok and bs._hit_pos_spec.x * sign >= BoardSmashMechanic.SIDE_MIDLINE_GAP_M - 1e-4 and bs._spawn_pos_spec.x * sign >= BoardSmashMechanic.SIDE_MIDLINE_GAP_M - 1e-4
-		height_ok = height_ok and bs._hit_pos_spec.y >= BoardSmashMechanic.STRIKE_Y_MIN_M - 1e-4 and bs._hit_pos_spec.y <= BoardSmashMechanic.STRIKE_Y_MAX_M + 1e-4
+		var hp := bs._hit_pos_spec
+		var pat := bs.get_active_pattern()
+		seen[pat] = true
+		if pat == BoardSmashMechanic.PATTERN_CROSS:
+			side_ok = side_ok and -hp.x * sign >= BoardSmashMechanic.CROSS_X_MIN_M - 1e-4 and -hp.x * sign <= BoardSmashMechanic.CROSS_X_MAX_M + 1e-4
+		else:
+			side_ok = side_ok and hp.x * sign >= BoardSmashMechanic.SIDE_MIDLINE_GAP_M - 1e-4
+		var y_max := BoardSmashMechanic.STRIKE_Y_HIGH_MAX_M if pat == BoardSmashMechanic.PATTERN_HIGH else BoardSmashMechanic.STRIKE_Y_MAX_M
+		height_ok = height_ok and hp.y >= BoardSmashMechanic.STRIKE_Y_MIN_M - 1e-4 and hp.y <= y_max + 1e-4
+		var palm := hp - Vector3(0.0, 0.0, BoardSmashMechanic.KNUCKLE_OFFSET_M)
+		reach_ok = reach_ok and hp.z <= bs.get_board_depth_range(bs._active_hand).y + 1e-4 and hp.z >= BoardSmashMechanic.BOARD_Z_MIN_M - 1e-4 \
+			and palm.distance_to(prof.get_shoulder_local(bs._active_hand)) <= prof.get_arm_length_m(bs._active_hand) + 1e-3
 		bs._retire_node(bs._active_board)
 		bs._active_board = null
-	_assert_true("EX-01", side_ok, "Left-hand boards never cross to the right side (and vice versa), launch point included")
-	_assert_true("EX-01", height_ok, "Board strike heights stay in the mid band (no overhead / desk-level boards)")
+	var depth := bs.get_board_depth_range(ZenoEnums.Hand.RIGHT)
+	_assert_true("EX-01", side_ok, "Cross boards sit across the body midline; Straight/High/Hook/Uppercut boards stay on their hand's side")
+	_assert_true("EX-01", height_ok, "Board heights stay in band (chest band, High up to chin height; no overhead / desk-level boards)")
+	_assert_true("EX-01", reach_ok and depth.y - depth.x >= 0.05, "Board depth is re-rolled inside calibrated reach (k - 0.15 .. k) with the palm within arm length")
+	_assert_true("EX-01", seen.size() == 5, "Standard mixes all 5 strikes: Straight, Cross, High, Hook, Uppercut")
 	bs.clear_arena()
+	var gentle_bs := BoardSmashMechanic.new()
+	gentle_bs.setup(ZenoEnums.ExerciseId.BOARD_SMASH, prof, bf, DifficultyPreset.create_for_tier(ZenoEnums.DifficultyTier.GENTLE), ZenoEnums.HandMode.BOTH_HANDS, arena)
+	var gentle_ok := true
+	for _g in range(60):
+		gentle_bs._spawn_board()
+		var gp := gentle_bs.get_active_pattern()
+		gentle_ok = gentle_ok and (gp == BoardSmashMechanic.PATTERN_FRONT or gp == BoardSmashMechanic.PATTERN_CROSS or gp == BoardSmashMechanic.PATTERN_HIGH)
+		gentle_bs._retire_node(gentle_bs._active_board)
+		gentle_bs._active_board = null
+	_assert_true("EX-01", gentle_ok and gentle_bs.get_min_punch_speed_mps() < bs.get_min_punch_speed_mps(), "Gentle uses only Straight / Cross / High boards and a lower punch-speed threshold")
+	gentle_bs.clear_arena()
 	# Torso Twist / Horizon Gaze: deeper rotation targets.
 	var tt := TorsoTwistMechanic.new()
 	tt.setup(ZenoEnums.ExerciseId.TORSO_TWIST, prof, bf, std, ZenoEnums.HandMode.BOTH_HANDS, arena)
@@ -1009,7 +1031,10 @@ func test_exercise_tuning_v11() -> void:
 	var sr := SkyReachMechanic.new()
 	sr.setup(ZenoEnums.ExerciseId.SKY_REACH, prof, bf, std, ZenoEnums.HandMode.BOTH_HANDS, arena)
 	var lift := sr._release_pos_spec.y - sr._pickup_pos_spec.y
-	_assert_true("EX-03", lift >= 0.50 and sr._release_pos_spec.z >= 0.40, "Sky Reach lift covers >= 0.50 m vertical and the ring is >= 0.40 m forward (lift %.2f, z %.2f)" % [lift, sr._release_pos_spec.z])
+	var sr_sh := prof.get_shoulder_local(sr._active_hand)
+	var sr_elev := rad_to_deg(atan2(sr._release_pos_spec.y - sr_sh.y, sr._release_pos_spec.z - sr_sh.z))
+	_assert_true("EX-03", lift >= 0.50 and sr_elev >= 60.0 and sr_elev <= 80.0, "Sky Reach lift covers >= 0.50 m vertical and the ring sits high above the shoulder at ~75 deg arm elevation (lift %.2f, elevation %.1f deg)" % [lift, sr_elev])
+	_assert_true("EX-03", not prof.is_in_desk_zone(sr._pickup_pos_spec), "Sky Reach pickup lantern stays out of the desk zone")
 	sr.clear_arena()
 	# Wrist Twist: a roll sitting visually on the marker (within 20 deg) with a few cm of wrist
 	# wobble still counts.
@@ -1020,13 +1045,33 @@ func test_exercise_tuning_v11() -> void:
 	sp.setup(ZenoEnums.ExerciseId.SHOULDER_PRESS, prof, bf, std, ZenoEnums.HandMode.BOTH_HANDS, arena)
 	var sp_w := sp._right_waypoints
 	_assert_true("EX-08", sp_w[0].x >= prof.get_shoulder_local(ZenoEnums.Hand.RIGHT).x + 0.08 and absf(sp_w[0].x - sp_w[sp_w.size() - 1].x) <= 0.04, "Shoulder Press starts wider than the shoulder and rises (near) vertically")
-	_assert_true("ZEN-PROPS", _prop_target_ok(sp._left_target_node, Color(0.32, 0.85, 0.72)) and _prop_target_ok(sp._right_target_node, Color(0.95, 0.68, 0.28)), "Shoulder Press end targets are hand-tinted Furin.glb props")
+	var rig := sp.bell_rig
+	var rig_ok := rig != null and rig.model_loaded and rig.tinted_surfaces >= 2 and rig.has_handle(ZenoEnums.Hand.LEFT) and rig.has_handle(ZenoEnums.Hand.RIGHT)
+	var bell_spec := sp.get_bell_position_spec()
+	var sp_top := sp_w[sp_w.size() - 1]
+	rig_ok = rig_ok and bell_spec.y >= sp_top.y + 0.30 and bell_spec.z > sp_top.z
+	_assert_true("BELL-RIG", rig_ok, "Shoulder Press uses the BellRig.glb bell-rope rig: hand-tinted grips on both ropes, bell above and in front of the press top")
+	# Grip follows a hand held on the start ring, the rope spans pulley -> grip, a rep rings the bell.
+	var start_r := sp._get_prime_pos(sp._right_waypoints)
+	var start_l := sp._get_prime_pos(sp._left_waypoints)
+	for i in range(40):
+		sp.update_mechanic(1.0 / 60.0, Vector3(0, 0.25, 0), Vector3(0, 0, 1), 0.0, start_l, start_l, 0.0, start_r, start_r, 0.0, 0.0, 0.0)
+	var grip_spec := bf.from_godot_world(rig.get_handle_world(ZenoEnums.Hand.RIGHT)) if rig != null else Vector3.INF
+	var rope_ok := rig != null and rig.get_rope_vertex_count(ZenoEnums.Hand.RIGHT) > 100 and rig.is_handle_attached(ZenoEnums.Hand.RIGHT)
+	var rings_before := rig.ring_count if rig != null else 0
+	sp.simulate_auto_action()
+	sp.update_mechanic(1.0 / 60.0, Vector3(0, 0.25, 0), Vector3(0, 0, 1), 0.0, start_l, start_l, 0.0, start_r, start_r, 0.0, 0.0, 0.0)
+	var rang := rig != null and rig.ring_count > rings_before and absf(rig.swing_vel_deg_s) > 1.0
+	_assert_true("BELL-ROPE", rope_ok and grip_spec.distance_to(start_r) < 0.02 and rang, "Rope grip latches to the hand (%.3f m off), rope mesh is built and a landed rep swings the bell" % grip_spec.distance_to(start_r))
 	sp.clear_arena()
 	var bc := BicepCurlMechanic.new()
 	bc.setup(ZenoEnums.ExerciseId.BICEP_CURL, prof, bf, std, ZenoEnums.HandMode.BOTH_HANDS, arena)
 	var bc_w := bc._right_waypoints
 	_assert_true("EX-09", bc_w[0].y <= -0.25 and bc_w[bc_w.size() - 1].y >= 0.05, "Bicep Curl starts with the arm low (%.2f) and finishes near the shoulder (%.2f)" % [bc_w[0].y, bc_w[bc_w.size() - 1].y])
-	_assert_true("ZEN-PROPS", _prop_target_ok(bc._left_target_node, Color(0.32, 0.85, 0.72)) and _prop_target_ok(bc._right_target_node, Color(0.95, 0.68, 0.28)), "Bicep Curl end targets are hand-tinted Chawan.glb props")
+	_assert_true("SWORD-PROPS", _swords_ok(bc, WoodenSwordProp.Wood.RED_OAK), "Bicep Curl: a red-oak Bokken.glb sword in each hand (tsuba tinted Mint / Amber) and ghost-sword end targets")
+	var b_start := bc._sword_blade_dir_spec(ZenoEnums.Hand.RIGHT, bc_w[0])
+	var b_top := bc._sword_blade_dir_spec(ZenoEnums.Hand.RIGHT, bc_w[bc_w.size() - 1])
+	_assert_true("SWORD-POSE", b_start.z > 0.3 and b_start.y > 0.0 and b_top.y > 0.3 and b_top.z < 0.0 and b_top.x > 0.15, "Curl blade points forward-up with the arm low (%s) and rests back over the shoulder, splayed away from the face, at the top (%s)" % [str(b_start), str(b_top)])
 	bc.clear_arena()
 	var lr := LateralRaiseMechanic.new()
 	lr.setup(ZenoEnums.ExerciseId.LATERAL_RAISE, prof, bf, std, ZenoEnums.HandMode.BOTH_HANDS, arena)
@@ -1036,12 +1081,35 @@ func test_exercise_tuning_v11() -> void:
 	for i in range(lr_w.size() - 1):
 		arc_ok = arc_ok and lr_w[i + 1].x > lr_w[i].x and lr_w[i + 1].y > lr_w[i].y
 	_assert_true("EX-11", arc_ok and lr_w[lr_w.size() - 1].y >= lr_s.y - 0.08, "Lateral Raise is a rising outward arc ending near shoulder height")
+	var lr_dir := lr._sword_blade_dir_spec(ZenoEnums.Hand.RIGHT, lr_w[0])
+	_assert_true("SWORD-PROPS", _swords_ok(lr, WoodenSwordProp.Wood.WHITE_OAK) and lr_dir.z > 0.95, "Lateral Raise: white-oak swords in both hands, blades pointing forward, ghost-sword end targets")
 	lr.clear_arena()
 	# Arm Circles: arms out to the sides at shoulder height, small rings.
 	var ac := ArmCirclesMechanic.new()
 	ac.setup(ZenoEnums.ExerciseId.ARM_CIRCLES, prof, bf, std, ZenoEnums.HandMode.BOTH_HANDS, arena)
 	var ac_s := prof.get_shoulder_local(ZenoEnums.Hand.RIGHT)
 	_assert_true("EX-10", ac._center_r_spec.x - ac_s.x >= 0.30 and absf(ac._center_r_spec.y - ac_s.y) <= 0.06 and ac._radius_m <= ArmCirclesMechanic.CIRCLE_RADIUS_MAX_M, "Arm Circles rings sit out at the side at shoulder height with small radius")
+	var hoops_ok := true
+	for i in range(2):
+		var hp: MeditationHoopProp = ac.hoops[i]
+		var c_spec := ac._center_l_spec if i == 0 else ac._center_r_spec
+		var arm_w := bf.to_godot_world(c_spec + (ac._arm_dir_l if i == 0 else ac._arm_dir_r)) - bf.to_godot_world(c_spec)
+		hoops_ok = hoops_ok and hp != null and hp.model_loaded and hp.tinted_surfaces >= 1 \
+			and hp.accent_color.is_equal_approx(ArmCirclesMechanic.COL_LEFT_ORB if i == 0 else ArmCirclesMechanic.COL_RIGHT_ORB) \
+			and hp.position.distance_to(bf.to_godot_world(c_spec)) < 0.001 \
+			and absf(hp.transform.basis.z.normalized().dot(arm_w.normalized())) > 0.99 \
+			and absf(hp.get_frame_radius_m() - ac._radius_m - MeditationHoopProp.PATH_TO_FRAME_M) < 0.002 \
+			and hp.get_frame_radius_m() + 0.016 * hp.hoop_scale < 0.22
+	_assert_true("HOOP-PROPS", hoops_ok, "Arm Circles: a MeditationHoop.glb hoop frames each ring (inlay tinted Mint / Amber, plane perpendicular to the arm, centre line %.3f m outside the traced circle, outer radius < 0.22 m)" % MeditationHoopProp.PATH_TO_FRAME_M)
+	var hoop_r: MeditationHoopProp = ac.hoops[1]
+	var glow_before := hoop_r.glow_energy if hoop_r != null else 0.0
+	for step in range(14):
+		# Set 1 (forward) runs the plane angle downward; stay exactly on the ring.
+		var ang := PI * 0.5 - float(step) * 0.18
+		var hp_r := ac._center_r_spec + (ac.get_plane_u(false) * cos(ang) + Vector3.UP * sin(ang)) * ac._radius_m
+		var hp_l := ac._center_l_spec + (ac.get_plane_u(true) * cos(ang) + Vector3.UP * sin(ang)) * ac._radius_m
+		ac.update_mechanic(1.0 / 30.0, Vector3(0, 0.25, 0), Vector3(0, 0, 1), 0.0, hp_l, hp_l, 0.3, hp_r, hp_r, 0.3, 0.0, 0.0)
+	_assert_true("HOOP-FEEDBACK", hoop_r != null and hoop_r.glow_energy > glow_before + 0.2 and hoop_r.visible_trail_count() >= 3 and hoop_r.dir_sign < 0.0, "Circling forward on the ring brightens the hoop inlay (%.2f -> %.2f) and leaves a firefly trail; chevrons point the Set 1 way" % [glow_before, hoop_r.glow_energy if hoop_r != null else 0.0])
 	ac.clear_arena()
 	# Hand identity marker colours match the hand's target colours.
 	_assert_true("HAND-MARKER", ZenoHandVisual.get_hand_color(true) == BoardSmashMechanic.MINT_LEFT and ZenoHandVisual.get_hand_color(false) == BoardSmashMechanic.AMBER_RIGHT, "Back-of-hand markers use Mint (left) / Amber (right), same as the boards")
@@ -1069,10 +1137,31 @@ func test_calibration_and_persistence() -> void:
 	_assert_true("CAL-3STEP", cal.get_step_index() == 1, "Starts at step 1/3")
 	cal.confirm_current_step(Vector3(0, 1.18, 0), Vector3(0, 0, 1), Vector3.ZERO, Vector3.ZERO)
 	_assert_true("CAL-3STEP", cal.current_step == ZenoEnums.CalibrationStep.COMFORT_REACH, "Step 1 advances to Comfort Reach")
-	cal.confirm_current_step(Vector3(0, 1.18, 0), Vector3(0, 0, 1), Vector3(-0.2, 0.0, 0.55), Vector3(0.2, 0.0, 0.55))
-	cal.confirm_current_step(Vector3(0, 1.18, 0), Vector3(0, 0, 1), Vector3(-0.2, 0.0, 0.55), Vector3(0.2, 0.0, 0.55))
-	var done := cal.confirm_current_step(Vector3(0, 1.18, 0), Vector3(0, 0, 1), Vector3(-0.1, -0.45, 0.2), Vector3(0.1, -0.45, 0.2))
+	# Step 2: left forward, right forward (arms level), then both arms overhead.
+	var bf_c := cal.current_body_frame
+	cal.confirm_current_step(Vector3(0, 1.18, 0), Vector3(0, 0, 1), bf_c.to_world_spec(Vector3(-0.2, 0.04, 0.62)), bf_c.to_world_spec(Vector3(0.2, 0.04, 0.62)))
+	cal.confirm_current_step(Vector3(0, 1.18, 0), Vector3(0, 0, 1), bf_c.to_world_spec(Vector3(-0.2, 0.04, 0.62)), bf_c.to_world_spec(Vector3(0.2, 0.04, 0.62)))
+	var overhead_step := cal.is_capturing_overhead() and cal.get_step_index() == 2
+	cal.confirm_current_step(Vector3(0, 1.18, 0), Vector3(0, 0, 1), bf_c.to_world_spec(Vector3(-0.2, 0.70, 0.04)), bf_c.to_world_spec(Vector3(0.2, 0.70, 0.04)))
+	var cp := cal.working_profile
+	var sh_ok := cp.shoulder_calibrated and absf(cp.shoulder_height_m - 0.06) <= 0.03 and absf(cp.shoulder_forward_m - 0.04) <= 0.01 \
+		and cp.get_overhead_reach_m(ZenoEnums.Hand.RIGHT) >= 0.60 and absf(cp.get_shoulder_local(ZenoEnums.Hand.RIGHT).y - cp.shoulder_height_m) < 1e-4
+	# Step 3: palms on the desk edge, then hands in the lap.
+	var desk_step := cal.is_capturing_desk() and cal.get_step_index() == 3
+	cal.confirm_current_step(Vector3(0, 1.18, 0), Vector3(0, 0, 1), bf_c.to_world_spec(Vector3(-0.15, -0.20, 0.28)), bf_c.to_world_spec(Vector3(0.15, -0.20, 0.28)))
+	var desk_ok := cp.desk_enabled and cp.desk_calibrated and absf(cp.desk_top_y_m + 0.23) <= 0.005 and absf(cp.desk_edge_z_m - 0.28) <= 0.005
+	var done := cal.confirm_current_step(Vector3(0, 1.18, 0), Vector3(0, 0, 1), bf_c.to_world_spec(Vector3(-0.1, -0.45, 0.2)), bf_c.to_world_spec(Vector3(0.1, -0.45, 0.2)))
 	_assert_true("CAL-3STEP", done and cal.current_step == ZenoEnums.CalibrationStep.COMPLETE, "3-step calibration completes cleanly")
+	_assert_true("CAL-OVERHEAD", overhead_step and sh_ok, "Arms-overhead capture (step 2) measures shoulder height/forward offset and overhead reach")
+	_assert_true("CAL-DESK", desk_step and desk_ok, "Desk-edge capture (step 3) measures desk top height and front edge depth")
+	var cal2 := CalibrationController.new()
+	cal2.start_calibration()
+	for _s in range(5): # seat, left, right, overhead, desk
+		cal2.skip_current_step()
+	var no_desk := cal2.is_capturing_desk() == false and not cal2.working_profile.desk_enabled and not cal2.working_profile.shoulder_calibrated
+	_assert_true("CAL-DESK", no_desk and not cal2.working_profile.is_in_desk_zone(Vector3(0.0, -0.40, 0.50)), "Skipping the desk capture means no desk zone; skipping overhead keeps the default shoulder")
+	var rt := ComfortProfile.from_dict(cp.to_dict())
+	_assert_true("CAL-DESK", absf(rt.desk_edge_z_m - cp.desk_edge_z_m) < 1e-4 and absf(rt.shoulder_height_m - cp.shoulder_height_m) < 1e-4 and absf(rt.get_overhead_reach_m(ZenoEnums.Hand.LEFT) - cp.get_overhead_reach_m(ZenoEnums.Hand.LEFT)) < 1e-4, "Shoulder, overhead reach and desk survive save/load")
 
 	var temp_dir := "/tmp/zenofit_v1_test_" + str(Time.get_ticks_usec())
 	DirAccess.make_dir_recursive_absolute(temp_dir)
@@ -1105,16 +1194,17 @@ func test_calibration_and_persistence() -> void:
 func test_ui_flow_hud_ergonomics_and_no_debug_strings(host_root: Node = null) -> void:
 	var flow := GameFlowController.new()
 	flow.complete_boot()
-	_assert_true("FLOW-UI", flow.current_state == ZenoEnums.AppState.WELCOME, "Boot transitions to WELCOME")
-	flow.continue_to_main_menu()
-	_assert_true("FLOW-UI", flow.current_state == ZenoEnums.AppState.MAIN_MENU, "Continue enters MAIN_MENU")
+	_assert_true("FLOW-UI", flow.current_state == ZenoEnums.AppState.MAIN_MENU, "Boot goes straight to MAIN_MENU (no separate welcome screen)")
+	flow.open_settings()
+	flow.close_settings()
+	_assert_true("FLOW-UI", flow.current_state == ZenoEnums.AppState.MAIN_MENU, "Settings opened from the start screen returns to MAIN_MENU")
 	flow.open_exercise_select(ZenoEnums.ExerciseCategory.ACTIVE)
 	_assert_true("FLOW-UI", flow.current_state == ZenoEnums.AppState.EXERCISE_SELECT, "Opens EXERCISE_SELECT")
 	flow.open_exercise_preview(ZenoEnums.ExerciseId.BOARD_SMASH)
 	_assert_true("FLOW-UI", flow.current_state == ZenoEnums.AppState.EXERCISE_PREVIEW, "Opens EXERCISE_PREVIEW")
 	flow.start_single_exercise(ZenoEnums.ExerciseId.BOARD_SMASH)
 	flow.advance_round_timer(3.1)
-	_assert_true("FLOW-UI", flow.current_state == ZenoEnums.AppState.ROUND_PLAY and flow.active_input_mode == int(flow.settings["input_mode"]), "Starts ROUND_PLAY with locked input mode")
+	_assert_true("FLOW-UI", flow.current_state == ZenoEnums.AppState.ROUND_PLAY and not flow.settings.has("input_mode"), "Starts ROUND_PLAY (controller-only: no input-mode setting)")
 	flow.pause_session(ZenoEnums.PauseReason.MANUAL, "Paused")
 	_assert_true("FLOW-UI", flow.current_state == ZenoEnums.AppState.PAUSED, "Pauses session immediately")
 	flow.finish_session_to_results()
@@ -1144,13 +1234,19 @@ func test_ui_flow_hud_ergonomics_and_no_debug_strings(host_root: Node = null) ->
 	var sp := ShoulderPressMechanic.new()
 	sp.setup(ZenoEnums.ExerciseId.SHOULDER_PRESS, ComfortProfile.create_default(), BodyFrame.new(), DifficultyPreset.create_for_tier(ZenoEnums.DifficultyTier.STANDARD), ZenoEnums.HandMode.BOTH_HANDS, td_arena)
 	var z_base := sp._left_waypoints[0].z
+	var sp_top: Vector3 = sp._left_waypoints[sp._left_waypoints.size() - 1]
+	var sp_sh := sp.profile.get_shoulder_local(ZenoEnums.Hand.LEFT)
+	var sp_elev := rad_to_deg(atan2(sp_top.y - sp_sh.y, sp_top.z - sp_sh.z))
+	var sp_reach := Vector2(sp_top.y - sp_sh.y, sp_top.z - sp_sh.z).length()
+	_assert_true("REACH-75", absf(sp_elev - ComfortProfile.OVERHEAD_ELEVATION_DEG) <= 1.0 and sp_reach >= 0.80 * sp.profile.get_overhead_reach_m(ZenoEnums.Hand.LEFT) and sp_top.z < 0.25,
+		"Shoulder Press top sits at 75 deg above the horizontal (got %.1f deg), near-straight arm (%.0f%% of overhead reach), not far forward (z %.2f)" % [sp_elev, 100.0 * sp_reach / sp.profile.get_overhead_reach_m(ZenoEnums.Hand.LEFT), sp_top.z])
 	sp.reps_in_set = 4
 	sp.apply_target_distance_offset(0.15)
 	var z_shifted := sp._left_waypoints[0].z
 	var reps_kept := sp.reps_in_set
 	sp.clear_arena()
 	td_arena.free()
-	_assert_true("TARGET-DIST", z_base >= 0.36 and absf((z_shifted - z_base) - 0.15) < 0.001 and reps_kept == 4, "Shoulder Press default z >= 0.36 m and live offset +0.15 m preserves reps")
+	_assert_true("TARGET-DIST", absf((z_shifted - z_base) - 0.15) < 0.001 and reps_kept == 4, "Shoulder Press live target-distance offset +0.15 m shifts the path and preserves reps")
 
 	# Verify UI.pdf panels build cleanly across all 11 states & fit inside viewport without clipping
 	var bf := BodyFrame.new()
@@ -1160,7 +1256,7 @@ func test_ui_flow_hud_ergonomics_and_no_debug_strings(host_root: Node = null) ->
 		host_root.add_child(ui)
 	var all_ui_texts: Array[String] = []
 	var test_states := [
-		ZenoEnums.AppState.WELCOME, ZenoEnums.AppState.MAIN_MENU,
+		ZenoEnums.AppState.MAIN_MENU,
 		ZenoEnums.AppState.EXERCISE_SELECT, ZenoEnums.AppState.EXERCISE_PREVIEW,
 		ZenoEnums.AppState.MODE_SELECT,
 		ZenoEnums.AppState.CALIBRATION, ZenoEnums.AppState.ROUND_PLAY,
@@ -1218,6 +1314,14 @@ func test_ui_flow_hud_ergonomics_and_no_debug_strings(host_root: Node = null) ->
 			results_log.append("[DEBUG-TEXT-FOUND] " + bad)
 	_assert_true("NO-DEBUG-UI", clean, "Zero debug codes, keyboard hints, or legacy PENS/Sci-Fi strings in UI")
 	_assert_true("CREDITS-ITS", joined.contains("Institut Teknologi Sepuluh Nopember") and joined.contains("jrevel") and joined.contains("Stickman") and joined.contains("themighty808"), "Credits accurately lists ITS, jrevel, hand-model (Stickman) and chi-orb (themighty808) attribution")
+	# Every shipped model and audio file is attributed on the Credits screen.
+	var credited := ZenoCredits.credited_files()
+	var missing := PackedStringArray()
+	for dir_path in ["res://assets", "res://assets/audio", "res://assets/audio/sfx"]:
+		for f in DirAccess.get_files_at(dir_path):
+			if (f.ends_with(".glb") or f.ends_with(".ogg")) and not credited.has(f):
+				missing.append(f)
+	_assert_true("CREDITS-COMPLETE", missing.is_empty() and joined.contains("VitaWrap") and joined.contains("CC BY 4.0") and joined.contains("Pixabay"), "Credits name every shipped .glb / .ogg (missing: %s), incl. the CC BY 4.0 wood-hit sample by VitaWrap and the Pixabay chi-charge sample" % ", ".join(missing))
 
 	if host_root != null:
 		host_root.remove_child(ui)
@@ -1286,7 +1390,7 @@ func test_localization_en_id(host_root: Node = null) -> void:
 		host_root.add_child(ui)
 
 	var welcome_texts: Array[String] = []
-	flow.current_state = ZenoEnums.AppState.WELCOME
+	flow.current_state = ZenoEnums.AppState.MAIN_MENU
 	ui.update_ui_display(bf, cal, null, Vector3(0, 1.18, 0), Vector3(0, 0, -1), 0.05)
 	_collect_ui_labels(ui.main_panel, welcome_texts)
 	var has_welcome_switcher := welcome_texts.has("English") and welcome_texts.has("Bahasa Indonesia")
@@ -1297,12 +1401,12 @@ func test_localization_en_id(host_root: Node = null) -> void:
 	var settings_tab_texts: Array[String] = []
 	_collect_ui_labels(ui.main_panel, settings_tab_texts)
 	var has_settings_switcher := settings_tab_texts.has("English") and settings_tab_texts.has("Bahasa Indonesia") and settings_tab_texts.has("Bahasa & HUD")
-	_assert_true("I18N-UI-SWITCH", has_welcome_switcher and has_settings_switcher, "Language switcher (English / Bahasa Indonesia) is available on Welcome and Settings")
+	_assert_true("I18N-UI-SWITCH", has_welcome_switcher and has_settings_switcher, "Language switcher (English / Bahasa Indonesia) is available on Main Menu and Settings")
 
 	var id_texts: Array[String] = []
 	var id_overflow := false
 	var id_states := [
-		ZenoEnums.AppState.WELCOME, ZenoEnums.AppState.MAIN_MENU,
+		ZenoEnums.AppState.MAIN_MENU,
 		ZenoEnums.AppState.EXERCISE_SELECT, ZenoEnums.AppState.EXERCISE_PREVIEW,
 		ZenoEnums.AppState.MODE_SELECT,
 		ZenoEnums.AppState.CALIBRATION, ZenoEnums.AppState.ROUND_PLAY,
@@ -1358,7 +1462,7 @@ func test_localization_en_id(host_root: Node = null) -> void:
 func test_background_music_tracks() -> void:
 	# State -> track mapping
 	var menu_states := [
-		ZenoEnums.AppState.WELCOME, ZenoEnums.AppState.MAIN_MENU,
+		ZenoEnums.AppState.MAIN_MENU,
 		ZenoEnums.AppState.EXERCISE_SELECT, ZenoEnums.AppState.EXERCISE_PREVIEW,
 		ZenoEnums.AppState.TUTORIAL, ZenoEnums.AppState.CREDITS
 	]
@@ -1408,6 +1512,148 @@ func test_background_music_tracks() -> void:
 	plat.stop_music()
 	plat.free()
 
+func test_reach_scaling_and_desk_zone() -> void:
+	var arena := Node3D.new()
+	var bf := BodyFrame.new()
+	var std := DifficultyPreset.create_for_tier(ZenoEnums.DifficultyTier.STANDARD)
+	# Default (typical) desk and a closer / higher desk: no target or rep path enters the desk zone.
+	var near_desk := ComfortProfile.create_default()
+	near_desk.desk_top_y_m = -0.15
+	near_desk.desk_edge_z_m = 0.20
+	var profiles := [ComfortProfile.create_default(), near_desk]
+	var desk_ok := true
+	var bad := ""
+	for prof in profiles:
+		var pts: Array[Vector3] = []
+		for pair in [[ShoulderPressMechanic.new(), ZenoEnums.ExerciseId.SHOULDER_PRESS], [BicepCurlMechanic.new(), ZenoEnums.ExerciseId.BICEP_CURL], [LateralRaiseMechanic.new(), ZenoEnums.ExerciseId.LATERAL_RAISE]]:
+			var m: DirectionalTwoSetMechanic = pair[0]
+			m.setup(pair[1], prof, bf, std, ZenoEnums.HandMode.BOTH_HANDS, arena)
+			pts.append_array(m._left_waypoints)
+			pts.append_array(m._right_waypoints)
+			m.clear_arena()
+		var of := OrbitFlowMechanic.new()
+		of.setup(ZenoEnums.ExerciseId.ORBIT_FLOW, prof, bf, std, ZenoEnums.HandMode.BOTH_HANDS, arena)
+		pts.append(of._center_l_spec - of._v_axis_spec * std.orbit_radius_m)
+		of.clear_arena()
+		var ac := ArmCirclesMechanic.new()
+		ac.setup(ZenoEnums.ExerciseId.ARM_CIRCLES, prof, bf, std, ZenoEnums.HandMode.BOTH_HANDS, arena)
+		pts.append(ac._center_l_spec - Vector3(0.0, ac._radius_m, 0.0))
+		ac.clear_arena()
+		var wt := WristTwistMechanic.new()
+		wt.setup(ZenoEnums.ExerciseId.WRIST_TWIST, prof, bf, std, ZenoEnums.HandMode.BOTH_HANDS, arena)
+		pts.append(wt._home_l)
+		wt.clear_arena()
+		var sr := SkyReachMechanic.new()
+		sr.setup(ZenoEnums.ExerciseId.SKY_REACH, prof, bf, std, ZenoEnums.HandMode.BOTH_HANDS, arena)
+		pts.append(sr._pickup_pos_spec)
+		sr.clear_arena()
+		for p in pts:
+			if prof.is_in_desk_zone(p):
+				desk_ok = false
+				bad = "%s (desk top %.2f, edge %.2f)" % [p, prof.desk_top_y_m, prof.desk_edge_z_m]
+	_assert_true("REACH-DESK", desk_ok, "No rep path or target enters the desk zone (typical and close/high desk) %s" % bad)
+	# Longer arms get farther targets (no fixed 46 cm / 54 cm caps).
+	var long_arm := ComfortProfile.create_default()
+	long_arm.left_reach_forward_m = 0.78
+	long_arm.right_reach_forward_m = 0.78
+	long_arm.left_arm_length_m = 0.78
+	long_arm.right_arm_length_m = 0.78
+	var of_s := OrbitFlowMechanic.new()
+	of_s.setup(ZenoEnums.ExerciseId.ORBIT_FLOW, ComfortProfile.create_default(), bf, std, ZenoEnums.HandMode.BOTH_HANDS, arena)
+	var of_l := OrbitFlowMechanic.new()
+	of_l.setup(ZenoEnums.ExerciseId.ORBIT_FLOW, long_arm, bf, std, ZenoEnums.HandMode.BOTH_HANDS, arena)
+	var lr_l := LateralRaiseMechanic.new()
+	lr_l.setup(ZenoEnums.ExerciseId.LATERAL_RAISE, long_arm, bf, std, ZenoEnums.HandMode.BOTH_HANDS, arena)
+	var lr_top: Vector3 = lr_l._right_waypoints[lr_l._right_waypoints.size() - 1]
+	var lr_reach := lr_top.distance_to(long_arm.get_shoulder_local(ZenoEnums.Hand.RIGHT))
+	_assert_true("REACH-SCALE", of_l._center_l_spec.z > of_s._center_l_spec.z + 0.10 and lr_reach > 0.58, "Orbit Flow depth and Lateral Raise reach scale with calibrated arm length (lateral reach %.2f m)" % lr_reach)
+	# Logcat reach diagnostics: Shoulder Press reports ~75 deg, no desk hits, and a profile line.
+	var sp_d := ShoulderPressMechanic.new()
+	sp_d.setup(ZenoEnums.ExerciseId.SHOULDER_PRESS, ComfortProfile.create_default(), bf, std, ZenoEnums.HandMode.BOTH_HANDS, arena)
+	var diag_pts := sp_d.get_reach_debug_points()
+	var diag_line := ReachDiagnostics.describe_targets(sp_d.profile, diag_pts)
+	var sp_top: Vector3 = sp_d._right_waypoints[sp_d._right_waypoints.size() - 1]
+	var sp_elev := ReachDiagnostics.elevation_deg(sp_d.profile, ZenoEnums.Hand.RIGHT, sp_top)
+	var prof_line := ReachDiagnostics.describe_profile(sp_d.profile)
+	_assert_true("DIAG-REACH", diag_pts.size() >= 4 and diag_line.contains("deskZone=0") and absf(sp_elev - 75.0) < 3.0 and prof_line.begins_with("[Reach] profile") and prof_line.contains("(default)"), "ReachDiagnostics logs targets / elevation / desk hits (%s, top %.1f deg)" % [diag_line, sp_elev])
+	sp_d.clear_arena()
+	of_s.clear_arena()
+	of_l.clear_arena()
+	lr_l.clear_arena()
+	arena.free()
+
+func test_gameplay_sfx_samples() -> void:
+	# Recorded samples replace the procedural wood crack and add the chi-orb charge swell
+	# (run detached from the tree, like the music test).
+	var plat: Node = load("res://autoload/platform.gd").new()
+	plat._init_sfx()
+	var samples_ok := true
+	for key in plat.SFX_SAMPLE_PATHS.keys():
+		var player := plat.get_node_or_null("Sfx_%s" % key) as AudioStreamPlayer
+		samples_ok = samples_ok and plat.is_sfx_sample(key) and player != null \
+			and player.stream is AudioStreamOggVorbis and not (player.stream as AudioStreamOggVorbis).loop
+	_assert_true("SFX-ASSETS", samples_ok, "WoodHit.ogg (board break) and OrbCharge.ogg (chi gather) load as one-shot OGG samples")
+	_assert_true(
+		"SFX-ASSETS",
+		plat.has_sfx("chime") and plat.has_sfx("gong") and plat.has_sfx("menu_click") and plat.has_sfx("miss")
+		and plat.has_sfx("bell_ring") and plat.has_sfx("fan_snap") and not plat.is_sfx_sample("chime"),
+		"Chime, gong, menu click, miss, bell ring and fan snap are procedural sounds"
+	)
+	var pan_ok := true
+	var pan_stream: AudioStream = (plat.get_node_or_null("Sfx_handpan_0") as AudioStreamPlayer).stream if plat.has_sfx("handpan_0") else null
+	for i in range(8):
+		var key := "handpan_%d" % i
+		var pl := plat.get_node_or_null("Sfx_%s" % key) as AudioStreamPlayer
+		pan_ok = pan_ok and plat.has_sfx(key) and pl != null and pl.stream == pan_stream and pan_stream != null
+		if i > 0:
+			pan_ok = pan_ok and float(plat._sfx_base_pitch[key]) > float(plat._sfx_base_pitch["handpan_%d" % (i - 1)])
+	_assert_true("SFX-HANDPAN", pan_ok, "Orbit Flow handpan: one synthesized D4 tone pitched to 8 rising D Kurd notes (handpan_0..7)")
+	plat.play_sfx("orb_charge", 0, 1.1)
+	var play_ev: Dictionary = plat.last_audio_event.duplicate()
+	plat.stop_sfx("orb_charge")
+	_assert_true(
+		"SFX-API",
+		String(play_ev.get("type", "")) == "orb_charge" and is_equal_approx(float(play_ev.get("from", 0.0)), 1.1)
+		and String(plat.last_audio_event.get("action", "")) == "stop" and not plat.is_sfx_playing("orb_charge"),
+		"play_sfx accepts a start offset and stop_sfx ends a sustained sound"
+	)
+	var orb_len := (plat.get_node("Sfx_orb_charge") as AudioStreamPlayer).stream.get_length()
+	plat._exit_tree()
+	plat.free()
+
+	# Wide Split: swell peak lands exactly when the 0.45 s gather completes; leaving the orb or
+	# pausing cuts it, and gathering again restarts it.
+	_assert_near("SFX-ORB-SYNC", WideSplitMechanic.new().get_charge_sfx_start_s(0.0) + WideSplitMechanic.PRIME_HOLD_REQUIRED_S, WideSplitMechanic.ORB_CHARGE_SFX_PEAK_S, 0.001, "Fresh gather starts OrbCharge so its peak hits on 'chi full'")
+	_assert_near("SFX-ORB-SYNC", WideSplitMechanic.new().get_charge_sfx_start_s(0.5), WideSplitMechanic.ORB_CHARGE_SFX_PEAK_S - 0.225, 0.001, "Resumed half-charged gather starts later in the swell")
+	_assert_true("SFX-ORB-SYNC", orb_len >= WideSplitMechanic.ORB_CHARGE_SFX_PEAK_S + 1.0, "OrbCharge.ogg is long enough to ring out after the peak")
+	var ws_arena := Node3D.new()
+	var ws := WideSplitMechanic.new()
+	ws.setup(ZenoEnums.ExerciseId.WIDE_SPLIT, ComfortProfile.create_default(), BodyFrame.new(), DifficultyPreset.create_for_tier(ZenoEnums.DifficultyTier.STANDARD), ZenoEnums.HandMode.BOTH_HANDS, ws_arena)
+	var op := ws.get_orb_position_spec()
+	var cup_l := op + Vector3(-0.05, 0.0, 0.0)
+	var cup_r := op + Vector3(0.05, 0.0, 0.0)
+	var away_l := Vector3(-0.45, op.y, op.z)
+	var away_r := Vector3(0.45, op.y, op.z)
+	var idle_off := not ws.is_charge_sfx_active()
+	ws.update_mechanic(0.1, Vector3(0, 0.25, 0), Vector3(0, 0, 1), 0.0, cup_l, cup_l, 0.0, cup_r, cup_r, 0.0, 0.0, 0.0)
+	var gather_on := ws.is_charge_sfx_active()
+	ws.update_mechanic(0.1, Vector3(0, 0.25, 0), Vector3(0, 0, 1), 0.0, away_l, away_l, 0.0, away_r, away_r, 0.0, 0.0, 0.0)
+	var cancel_off := not ws.is_charge_sfx_active()
+	ws.update_mechanic(0.1, Vector3(0, 0.25, 0), Vector3(0, 0, 1), 0.0, cup_l, cup_l, 0.0, cup_r, cup_r, 0.0, 0.0, 0.0)
+	var regather_on := ws.is_charge_sfx_active()
+	ws.stop_sustained_audio()
+	var pause_off := not ws.is_charge_sfx_active()
+	ws.update_mechanic(0.6, Vector3(0, 0.25, 0), Vector3(0, 0, 1), 0.0, cup_l, cup_l, 0.0, cup_r, cup_r, 0.0, 0.0, 0.0)
+	ws.simulate_auto_action()
+	var break_off := not ws.is_charge_sfx_active()
+	ws.clear_arena()
+	ws_arena.free()
+	_assert_true(
+		"SFX-ORB-FLOW",
+		idle_off and gather_on and cancel_off and regather_on and pause_off and break_off,
+		"Charge sound starts at the orb, stops when hands leave, on pause, and when the boards break"
+	)
+
 func test_endless_mode_and_zero_scoring() -> void:
 	# 1. Pre-game Mode Selection navigation (Quick Break & Single Exercise)
 	var flow := GameFlowController.new()
@@ -1416,7 +1662,6 @@ func test_endless_mode_and_zero_scoring() -> void:
 	var svc := SaveServiceClass.new(temp_dir)
 	flow._fallback_save_svc = svc
 	flow.complete_boot()
-	flow.continue_to_main_menu()
 	flow.open_mode_select_for_quick_break()
 	var qb_mode_screen := flow.current_state == ZenoEnums.AppState.MODE_SELECT and flow.is_quick_break_mode
 	flow.close_mode_select()
@@ -1544,13 +1789,20 @@ func _collect_ui_labels(node: Node, out: Array[String]) -> void:
 	for c in node.get_children():
 		_collect_ui_labels(c, out)
 
-## A two-set end target built from a ZenPropTarget GLB with at least one *_Accent surface tinted
-## in the expected hand colour.
-func _prop_target_ok(target: Node3D, expected_col: Color) -> bool:
-	if target == null:
-		return false
-	for c in target.get_children():
-		if c is ZenPropTarget:
-			var prop := c as ZenPropTarget
-			return prop.model_loaded and prop.tinted_surfaces >= 1 and prop.accent_color.is_equal_approx(expected_col)
-	return false
+## Both hands hold a loaded WoodenSwordProp of `wood` with the tsuba tinted in the hand colour,
+## and both end targets carry a ghost sword.
+func _swords_ok(m: DirectionalTwoSetMechanic, wood: int) -> bool:
+	var cols := [Color(0.32, 0.85, 0.72), Color(0.95, 0.68, 0.28)]
+	for i in range(2):
+		var s: WoodenSwordProp = m.held_swords[i]
+		if s == null or not s.model_loaded or s.wood != wood or s.tinted_surfaces < 1 or not s.accent_color.is_equal_approx(cols[i]):
+			return false
+	for target in [m._left_target_node, m._right_target_node]:
+		var has_ghost := false
+		if target != null:
+			for c in target.get_children():
+				if c is WoodenSwordProp and (c as WoodenSwordProp).is_ghost and (c as WoodenSwordProp).model_loaded:
+					has_ghost = true
+		if not has_ghost:
+			return false
+	return true

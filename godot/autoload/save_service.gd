@@ -114,7 +114,6 @@ func load_settings() -> Dictionary:
 		"language": ZenoI18n.LANG_EN,
 		"difficulty": ZenoEnums.DifficultyTier.STANDARD,
 		"hand_mode": ZenoEnums.HandMode.BOTH_HANDS,
-		"input_mode": ZenoEnums.InputMode.CONTROLLER,
 		"haptics_enabled": true,
 		"haptic_intensity": 1.0,
 		"audio_volume": 0.8,

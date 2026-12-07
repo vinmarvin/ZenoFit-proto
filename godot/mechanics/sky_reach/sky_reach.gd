@@ -1,8 +1,9 @@
 class_name SkyReachMechanic
 extends MechanicBase
 
-## Sky Reach (Diagonal Overhead Lift & Release <= 45 deg Gaze Elevation).
-## Scoop a glowing lantern near chest level, lift diagonally upward to the sky ring,
+## Sky Reach (Overhead Lift & Release at 75 deg arm elevation).
+## Scoop a glowing lantern low in front (above the desk zone), lift it up to the sky ring high
+## above the shoulder (ComfortProfile.OVERHEAD_ELEVATION_DEG, gaze <= MAX_GAZE_ELEVATION_DEG),
 ## and hold briefly (0.40 s) to release it upward (prevents static overhead hand-park spam).
 
 const MINT_LANTERN := Color(0.45, 0.90, 0.78)
@@ -13,8 +14,16 @@ const RESPAWN_DELAY_S: float = 0.35
 const PICKUP_DROP_BELOW_SHOULDER_M: float = 0.22
 const PICKUP_Z_M: float = 0.40
 const RELEASE_REACH_K_BONUS: float = 0.10
-const RELEASE_Z_BONUS_M: float = 0.08
+const RELEASE_Z_BONUS_M: float = 0.03
+## Pickup depth as a fraction of the calibrated forward reach.
+const PICKUP_REACH_FRACTION: float = 0.67
+## Gaze-elevation cap for the release ring (eye -> ring). Raised from 45 deg so the ring can sit
+## at the 75 deg arm elevation; the player tilts the head up a little, never straight up.
+const MAX_GAZE_ELEVATION_DEG: float = 72.0
 
+## Carried lantern rests ON TOP of the fist: its centre sits this far above the grip centre (half
+## the ~0.18 m lantern incl. caps + clearance over the knuckles/thumb), so it never swallows the hand.
+const CARRY_ABOVE_FIST_M: float = 0.15
 var _active_lantern: Node3D = null
 var _pickup_ring: Node3D = null
 var _release_ring: Node3D = null
@@ -48,22 +57,23 @@ func _compute_pair_positions() -> void:
 	var z_off := get_target_distance_offset_m()
 
 	# Pickup sits low (just above the lap / desk edge) so the lift covers a long vertical range.
-	_pickup_pos_spec = Vector3(
+	_pickup_pos_spec = profile.clear_desk_zone(Vector3(
 		shoulder.x + side_sign * 0.02,
 		clampf(shoulder.y - PICKUP_DROP_BELOW_SHOULDER_M, -0.22, 0.0),
-		clampf(PICKUP_Z_M + z_off, 0.28, 0.66)
-	)
+		clampf(profile.get_reach_forward_m(_active_hand) * PICKUP_REACH_FRACTION + z_off, 0.28, 0.66)
+	), false)
 
 	# Release ring sits near full (still comfortable) arm extension, up and forward, so the
 	# stretch is felt; gaze elevation stays capped at 45 deg by sky_reach_placement.
 	var placement := MechanicsMath.sky_reach_placement(
-		arm_len, minf(preset.reach_factor_k + RELEASE_REACH_K_BONUS, ComfortProfile.MAX_REACH_FACTOR_K),
-		preset.reach_elevation_phi_deg, shoulder
+		maxf(arm_len, profile.get_overhead_reach_m(_active_hand)),
+		minf(preset.reach_factor_k + RELEASE_REACH_K_BONUS, ComfortProfile.MAX_REACH_FACTOR_K),
+		ComfortProfile.OVERHEAD_ELEVATION_DEG, shoulder, 0.25, MAX_GAZE_ELEVATION_DEG
 	)
 	var candidate: Vector3 = placement["position"]
 	var lateral_offsets := [0.0, 0.09, -0.04, 0.12]
 	candidate.x += float(lateral_offsets[_spawn_count % lateral_offsets.size()]) * side_sign
-	candidate.z = clampf(candidate.z + RELEASE_Z_BONUS_M + z_off, 0.40, 0.76)
+	candidate.z = clampf(candidate.z + RELEASE_Z_BONUS_M + z_off, 0.08, 0.76)
 	var resolved := profile.resolve_obstacle_free_position(candidate, preset.target_radius_m)
 	_release_pos_spec = resolved["position"]
 
@@ -132,8 +142,14 @@ func update_mechanic(
 		_play_haptic("play_haptic_light_touch", _active_hand)
 
 	if _is_carrying:
-		var target_carry := curr_hand + Vector3(0.0, 0.04, 0.0)
-		_lantern_pos_spec = _lantern_pos_spec.lerp(target_carry, clampf(dt * 18.0, 0.0, 1.0))
+		var grip = get_hand_grip_world(_active_hand)
+		if grip is Transform3D and body_frame != null:
+			# Sits on the fist with no lag (a lagging lantern would sink into the hand while lifting).
+			var scale_m := _active_lantern.scale.y if _active_lantern != null else 1.0
+			_lantern_pos_spec = body_frame.from_godot_world((grip as Transform3D).origin + Vector3.UP * CARRY_ABOVE_FIST_M * scale_m)
+		else:
+			var target_carry := curr_hand + Vector3(0.0, 0.04, 0.0)
+			_lantern_pos_spec = _lantern_pos_spec.lerp(target_carry, clampf(dt * 18.0, 0.0, 1.0))
 		_set_node_world_pos(_active_lantern, _lantern_pos_spec)
 		_active_lantern.rotate_y(dt * 1.4)
 		_update_release_charge_visual(hold_ratio, bool(eval["in_release_zone"]))

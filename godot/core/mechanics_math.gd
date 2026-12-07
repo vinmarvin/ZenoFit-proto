@@ -49,10 +49,10 @@ static func board_smash_slash_alignment_ok(swing_delta_spec: Vector3, pattern: S
 	match pattern:
 		"uppercut", "up":
 			return dir.y >= 0.25
-		"hook":
+		"hook", "cross":
 			var inward_sign := 1.0 if hand == ZenoEnums.Hand.LEFT else -1.0
 			return dir.x * inward_sign >= 0.25 or dir.z >= 0.35
-		"down", "front":
+		"down", "front", "high":
 			return dir.y <= 0.35 or dir.z >= 0.25
 		_:
 			return true
@@ -194,7 +194,7 @@ static func sky_reach_placement(
 ) -> Dictionary:
 	var clamped_k := clampf(k, 0.10, ComfortProfile.MAX_REACH_FACTOR_K)
 	var r := clamped_k * arm_length_m
-	var phi_deg := clampf(requested_phi_deg, 10.0, 55.0)
+	var phi_deg := clampf(requested_phi_deg, 10.0, 80.0)
 	var y := 0.0
 	var z := 0.0
 	var gaze_deg := 0.0

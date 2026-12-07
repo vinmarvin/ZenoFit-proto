@@ -2,7 +2,7 @@ class_name GameFlowController
 extends Node
 
 ## Central state machine matching the ZenoFit v1.0 UI.pdf 11-screen flow:
-## BOOT -> WELCOME -> MAIN_MENU -> (EXERCISE_SELECT -> EXERCISE_PREVIEW | Quick Break)
+## BOOT -> MAIN_MENU -> (EXERCISE_SELECT -> EXERCISE_PREVIEW | Quick Break)
 ##   -> ROUND_INTRO (3s) -> ROUND_PLAY (45s single / 30s x 5 Quick Break) -> ROUND_OUTRO (2s) -> RESULTS.
 
 const ROUND_INTRO_SECONDS: float = 3.0
@@ -34,7 +34,6 @@ var settings: Dictionary = {
 	"language": ZenoI18n.LANG_EN,
 	"difficulty": ZenoEnums.DifficultyTier.STANDARD,
 	"hand_mode": ZenoEnums.HandMode.BOTH_HANDS,
-	"input_mode": ZenoEnums.InputMode.CONTROLLER,
 	"haptics_enabled": true,
 	"haptic_intensity": 1.0,
 	"audio_volume": 0.8,
@@ -50,7 +49,6 @@ var selected_exercise_id: int = ZenoEnums.ExerciseId.BOARD_SMASH
 var is_quick_break_mode: bool = false
 var workout_mode: int = ZenoEnums.WorkoutMode.STANDARD
 var mode_select_return_state: int = ZenoEnums.AppState.MAIN_MENU
-var active_input_mode: int = ZenoEnums.InputMode.CONTROLLER
 var filter_category: int = ZenoEnums.ExerciseCategory.ALL
 var tutorial_step: int = 0
 var session_lineup: Array[int] = []
@@ -107,7 +105,6 @@ func _ready() -> void:
 	var loaded_data := svc.try_load_calibration_profile()
 	has_valid_calibration = bool(loaded_data.get("loaded", false))
 	profile = loaded_data.get("profile", ComfortProfile.create_default())
-	active_input_mode = int(settings.get("input_mode", ZenoEnums.InputMode.CONTROLLER))
 
 func _exit_tree() -> void:
 	if _fallback_save_svc != null:
@@ -115,7 +112,7 @@ func _exit_tree() -> void:
 		_fallback_save_svc = null
 
 func complete_boot() -> void:
-	_transition_to(ZenoEnums.AppState.WELCOME)
+	_transition_to(ZenoEnums.AppState.MAIN_MENU)
 
 func get_current_preset() -> DifficultyPreset:
 	var tier := int(settings.get("difficulty", ZenoEnums.DifficultyTier.STANDARD))
@@ -152,13 +149,6 @@ func adjust_target_distance_offset(delta_m: float) -> float:
 	settings["target_distance_offset_m"] = updated
 	_get_save_service().save_settings(settings)
 	return updated
-
-func set_input_mode(mode: int) -> void:
-	var clamped := clampi(mode, ZenoEnums.InputMode.CONTROLLER, ZenoEnums.InputMode.HAND_TRACKING)
-	settings["input_mode"] = clamped
-	if current_state != ZenoEnums.AppState.ROUND_PLAY:
-		active_input_mode = clamped
-	_get_save_service().save_settings(settings)
 
 func get_language() -> String:
 	return ZenoI18n.normalize_language(String(settings.get("language", ZenoI18n.get_language())))
@@ -202,9 +192,6 @@ func get_localized_covered_areas() -> Array[String]:
 # UI Navigation Actions
 # ==============================================================================
 
-func continue_to_main_menu() -> void:
-	_transition_to(ZenoEnums.AppState.MAIN_MENU)
-
 func open_exercise_select(category: int = ZenoEnums.ExerciseCategory.ALL) -> void:
 	filter_category = category
 	_transition_to(ZenoEnums.AppState.EXERCISE_SELECT)
@@ -224,8 +211,6 @@ func open_settings(from_state: int = -1) -> void:
 func close_settings() -> void:
 	if return_state_from_settings == ZenoEnums.AppState.PAUSED:
 		_transition_to(ZenoEnums.AppState.PAUSED)
-	elif return_state_from_settings == ZenoEnums.AppState.WELCOME:
-		_transition_to(ZenoEnums.AppState.WELCOME)
 	else:
 		_transition_to(ZenoEnums.AppState.MAIN_MENU)
 
@@ -262,9 +247,7 @@ func on_calibration_finished(
 	var svc := _get_save_service()
 	svc.save_calibration_profile(profile)
 	svc.save_settings(settings)
-	if calibration_return_state == ZenoEnums.AppState.WELCOME:
-		_transition_to(ZenoEnums.AppState.WELCOME)
-	elif calibration_return_state == ZenoEnums.AppState.SETTINGS:
+	if calibration_return_state == ZenoEnums.AppState.SETTINGS:
 		_transition_to(ZenoEnums.AppState.SETTINGS)
 	else:
 		_transition_to(ZenoEnums.AppState.MAIN_MENU)
@@ -310,8 +293,6 @@ func start_quick_break(mode: int = ZenoEnums.WorkoutMode.STANDARD) -> void:
 
 func begin_session() -> void:
 	_transition_to(ZenoEnums.AppState.SESSION_START)
-	# Lock input mode for the entire session so tracking never jumps mid-exercise
-	active_input_mode = int(settings.get("input_mode", ZenoEnums.InputMode.CONTROLLER))
 	var preset := get_current_preset()
 	adaptive_tempo = AdaptiveTempo.new(preset.start_tempo_bpm, preset.max_tempo_bpm)
 	round_tracker.reset()
@@ -453,7 +434,7 @@ func pause_session(reason: int, message: String = "") -> bool:
 		return false
 	state_before_pause = current_state
 	current_pause_reason = reason
-	pause_message = ZenoI18n.get_pause_message(reason, active_input_mode) if message.is_empty() else message
+	pause_message = ZenoI18n.get_pause_message(reason) if message.is_empty() else message
 	is_resume_counting_down = false
 	var plat := _get_platform()
 	if reason == ZenoEnums.PauseReason.AUTO_PAUSE_LAP and plat != null:
@@ -469,13 +450,6 @@ func request_resume_with_countdown() -> void:
 		return
 	is_resume_counting_down = true
 	resume_countdown_remaining_s = RESUME_COUNTDOWN_SECONDS
-
-func switch_input_mode_and_resume() -> void:
-	var next_mode := ZenoEnums.InputMode.HAND_TRACKING if active_input_mode == ZenoEnums.InputMode.CONTROLLER else ZenoEnums.InputMode.CONTROLLER
-	settings["input_mode"] = next_mode
-	active_input_mode = next_mode
-	_get_save_service().save_settings(settings)
-	request_resume_with_countdown()
 
 func finish_session_to_results() -> void:
 	is_resume_counting_down = false
@@ -501,7 +475,7 @@ func finish_session_to_results() -> void:
 	var record := {
 		"dateUtc": Time.get_datetime_string_from_system(true) + "Z",
 		"mode": "Quick Break" if is_quick_break_mode else ZenoEnums.get_exercise_title(selected_exercise_id),
-		"inputMode": ZenoEnums.get_input_mode_name(active_input_mode),
+		"inputMode": ZenoEnums.get_input_label(),
 		"difficulty": get_current_preset().preset_name,
 		"durationSeconds": snappedf(session_elapsed_s, 0.1),
 		"hits": round_tracker.hits,

@@ -224,7 +224,7 @@ func _on_state_changed(_prev: int, next_state: int) -> void:
 		and next_state != ZenoEnums.AppState.ROUND_PLAY
 		and next_state != ZenoEnums.AppState.ROUND_OUTRO
 	)
-	if next_state == ZenoEnums.AppState.WELCOME:
+	if next_state == ZenoEnums.AppState.MAIN_MENU and _prev == ZenoEnums.AppState.BOOT:
 		_show_brief_bubble(ZenoI18n.pick("Welcome! Ready to move?", "Halo! Siap bergerak?"), 2.6)
 	elif next_state == ZenoEnums.AppState.RESULTS:
 		cheer_reaction_timer_s = 1.4

@@ -3,7 +3,6 @@ extends RefCounted
 
 enum AppState {
 	BOOT,
-	WELCOME,
 	MAIN_MENU,
 	EXERCISE_SELECT,
 	EXERCISE_PREVIEW,
@@ -45,11 +44,6 @@ enum ExerciseCategory {
 	ACTIVE = 1,
 	MOBILITY = 2,
 	POSTURE = 3
-}
-
-enum InputMode {
-	CONTROLLER = 0,
-	HAND_TRACKING = 1
 }
 
 enum DifficultyTier {
@@ -195,8 +189,8 @@ static func get_exercise_cue(id: int) -> String:
 			)
 		ExerciseId.SHOULDER_PRESS:
 			return ZenoI18n.pick(
-				"Follow the vertical tension line up and down",
-				"Ikuti garis cahaya vertikal naik dan turun"
+				"Grip the bell ropes: press up, then pull down to ring the bell",
+				"Pegang tali lonceng: dorong ke atas, lalu tarik turun membunyikan lonceng"
 			)
 		ExerciseId.BICEP_CURL:
 			return ZenoI18n.pick(
@@ -224,9 +218,9 @@ static func get_exercise_preview_steps(id: int) -> Array[String]:
 		match id:
 			ExerciseId.BOARD_SMASH:
 				return [
-					"Papan Mint untuk tangan kiri, papan Amber untuk tangan kanan",
-					"Pukul lurus, hook ke dalam, atau uppercut sesuai posisi papan",
-					"Pukul dari bahu dan lengan tanpa membungkuk berlebihan"
+					"Papan Mint untuk tangan kiri, Amber untuk tangan kanan — papan diam, julurkan tanganmu",
+					"Pukul lurus, silang ke sisi lain, ke atas, hook, atau uppercut sesuai posisi papan",
+					"Pukul tegas dari bahu; dorongan pelan tidak mematahkan papan"
 				]
 			ExerciseId.WIDE_SPLIT:
 				return [
@@ -266,9 +260,9 @@ static func get_exercise_preview_steps(id: int) -> Array[String]:
 				]
 			ExerciseId.SHOULDER_PRESS:
 				return [
-					"Set 1: Dorong kedua tangan ke atas ikuti jalur vertikal",
-					"Set 2: Turunkan kedua tangan setinggi bahu dengan terkontrol",
-					"Tetap berada di dalam koridor cahaya untuk tiap target"
+					"Pegang kedua tali setinggi bahu; Set 1: dorong ke atas sampai cincin atas",
+					"Set 2: Tarik tali turun pelan ke setinggi bahu, lonceng berbunyi",
+					"Bahu tetap turun (jangan terangkat ke telinga), ikuti jalur cahaya"
 				]
 			ExerciseId.BICEP_CURL:
 				return [
@@ -297,9 +291,9 @@ static func get_exercise_preview_steps(id: int) -> Array[String]:
 	match id:
 		ExerciseId.BOARD_SMASH:
 			return [
-				"Mint boards are for your left hand, Amber for your right",
-				"Punch straight, hook inward, or uppercut to match where the board sits",
-				"Strike from shoulders and arms without over-leaning"
+				"Mint boards are for your left hand, Amber for your right — boards stay put, reach out to them",
+				"Punch straight, cross to the other side, high, hook, or uppercut to match where the board sits",
+				"Punch crisply from the shoulder; a slow push will not break a board"
 			]
 		ExerciseId.WIDE_SPLIT:
 			return [
@@ -339,9 +333,9 @@ static func get_exercise_preview_steps(id: int) -> Array[String]:
 			]
 		ExerciseId.SHOULDER_PRESS:
 			return [
-				"Set 1: Lift both hands upward along the vertical tension line",
-				"Set 2: Lower both hands back to shoulder height with control",
-				"Stay inside the glowing tension corridor to hit every target"
+				"Grip both ropes at shoulder height; Set 1: press up to the top rings",
+				"Set 2: Pull the ropes down slowly to shoulder height to ring the bell",
+				"Keep shoulders down (not up by your ears) and follow the glowing path"
 			]
 		ExerciseId.BICEP_CURL:
 			return [
@@ -404,11 +398,9 @@ static func get_category_name(cat: int) -> String:
 		ExerciseCategory.POSTURE: return ZenoI18n.pick("Posture", "Postur")
 		_: return ZenoI18n.pick("All Exercises", "Semua Latihan")
 
-static func get_input_mode_name(mode: int) -> String:
-	match mode:
-		InputMode.CONTROLLER: return ZenoI18n.pick("Controllers", "Kontroler")
-		InputMode.HAND_TRACKING: return ZenoI18n.pick("Hand Tracking", "Pelacakan Tangan")
-		_: return ZenoI18n.pick("Controllers", "Kontroler")
+## ZenoFit is controller-only (hand tracking is not supported): the single input source label.
+static func get_input_label() -> String:
+	return ZenoI18n.pick("Controllers", "Kontroler")
 
 static func get_workout_mode_name(mode: int) -> String:
 	match mode:

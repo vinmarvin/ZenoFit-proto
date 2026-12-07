@@ -2,8 +2,11 @@ class_name OrbitFlowMechanic
 extends MechanicBase
 
 ## Orbit Flow (Smooth Shoulder Circles on Tilted 25 deg Zen Table Plane).
-## Mirrored left/right sweeps with on-ring guide sparks, 12-segment 360 deg progress beads,
-## signed-angle anti-cheat, and cadence band evaluation.
+## Mirrored left/right sweeps with on-ring guide sparks, signed-angle anti-cheat, and cadence
+## band evaluation. A steel handpan (`HandpanProp`) lies under each ring: stroking over one of its
+## 8 tone fields flashes it and plays that field's note (`handpan_0..7`, D Kurd), and the fields
+## along the current circle light up as progress. The 12 progress beads are only the fallback
+## when Handpan.glb is missing.
 
 const RING_LEFT_COL := Color(0.32, 0.85, 0.72)
 const RING_RIGHT_COL := Color(0.95, 0.68, 0.28)
@@ -14,6 +17,18 @@ const PLANE_TILT_DEG: float = 25.0
 const DIRECTION_SWITCH_SECONDS: float = 12.0
 const PROGRESS_SEGMENTS: int = 12
 const PLANE_DIST_TOL_M: float = 0.22
+## A stroke over a tone field needs the palm close to the pan and near the traced circle.
+const STROKE_PLANE_TOL_M: float = 0.12
+const STROKE_RADIUS_MIN_RATIO: float = 0.6
+const STROKE_RADIUS_MAX_RATIO: float = 1.45
+const STROKE_WINDOW_RAD: float = 0.30
+const HANDPAN_SFX_PREFIX: String = "handpan_"
+
+## Handpans under the rings ([left, right]; null when unused or Handpan.glb is missing).
+var handpans: Array[HandpanProp] = [null, null]
+var _prev_field: Array[int] = [-1, -1]
+var notes_played: int = 0
+var last_note: int = -1
 
 var _left_ring: Node3D = null
 var _right_ring: Node3D = null
@@ -48,9 +63,15 @@ func _compute_plane_and_centers() -> void:
 
 	var r := preset.orbit_radius_m
 	var center_x := maxf(profile.shoulder_width_m * 0.5 + 0.04, r + 0.07)
-	var center_z := clampf(0.46 + get_target_distance_offset_m(), 0.34, 0.70)
-	_center_l_spec = Vector3(-center_x, -0.08, center_z)
-	_center_r_spec = Vector3(center_x, -0.08, center_z)
+	# Table plane at ~75% of the calibrated forward reach; raised if its near (lowest) edge
+	# would dip into the desk zone.
+	var rf := minf(profile.left_reach_forward_m, profile.right_reach_forward_m)
+	var center_z := clampf(rf * 0.75 + get_target_distance_offset_m(), 0.30, 0.70)
+	var center_y := -0.08
+	var low_pt := Vector3(0.0, center_y, center_z) - _v_axis_spec * r
+	center_y += maxf(0.0, profile.get_min_target_y_at(low_pt.z) - low_pt.y)
+	_center_l_spec = Vector3(-center_x, center_y, center_z)
+	_center_r_spec = Vector3(center_x, center_y, center_z)
 
 func sample_ring_point_spec(center_spec: Vector3, radius_m: float, angle_rad: float) -> Vector3:
 	return center_spec + _u_axis_spec * (radius_m * cos(angle_rad)) + _v_axis_spec * (radius_m * sin(angle_rad))
@@ -101,13 +122,16 @@ func _on_start() -> void:
 	_compute_plane_and_centers()
 
 	var r := preset.orbit_radius_m
+	_prev_field = [-1, -1]
 	if hand_mode != ZenoEnums.HandMode.RIGHT_ONLY:
 		_left_ring = _create_tilted_ring(_center_l_spec, r, RING_LEFT_COL)
-		_create_progress_beads(RING_LEFT_COL, _left_progress_beads, _left_progress_mats)
+		if not _spawn_handpan(true):
+			_create_progress_beads(RING_LEFT_COL, _left_progress_beads, _left_progress_mats)
 		_create_ring_sparks(RING_LEFT_COL, _left_sparks)
 	if hand_mode != ZenoEnums.HandMode.LEFT_ONLY:
 		_right_ring = _create_tilted_ring(_center_r_spec, r, RING_RIGHT_COL)
-		_create_progress_beads(RING_RIGHT_COL, _right_progress_beads, _right_progress_mats)
+		if not _spawn_handpan(false):
+			_create_progress_beads(RING_RIGHT_COL, _right_progress_beads, _right_progress_mats)
 		_create_ring_sparks(RING_RIGHT_COL, _right_sparks)
 	_layout_progress_beads(0.0)
 	_update_sparks()
@@ -123,8 +147,70 @@ func apply_target_distance_offset(new_offset_m: float) -> void:
 		_set_node_world_pos(_left_ring, _center_l_spec)
 	if _right_ring != null:
 		_set_node_world_pos(_right_ring, _center_r_spec)
+	_place_handpans()
 	_layout_progress_beads(clampf(_signed_progress_rad / TAU, 0.0, 1.0))
 	_update_sparks()
+
+func _spawn_handpan(is_left: bool) -> bool:
+	if arena_root == null:
+		return false
+	var pan := HandpanProp.new()
+	if not pan.setup(RING_LEFT_COL if is_left else RING_RIGHT_COL, not is_left):
+		pan.free()
+		return false
+	arena_root.add_child(pan)
+	handpans[0 if is_left else 1] = pan
+	_place_handpans()
+	return true
+
+func _spec_dir_world(p_spec: Vector3, d_spec: Vector3) -> Vector3:
+	if body_frame == null:
+		return SpecSpace.to_godot(d_spec)
+	return (body_frame.to_godot_world(p_spec + d_spec) - body_frame.to_godot_world(p_spec)).normalized()
+
+func _place_handpans() -> void:
+	var r := preset.orbit_radius_m
+	for i in range(2):
+		var pan := handpans[i]
+		if pan == null:
+			continue
+		var c := _center_l_spec if i == 0 else _center_r_spec
+		var cw := body_frame.to_godot_world(c) if body_frame != null else c
+		pan.place(cw, _spec_dir_world(c, _u_axis_spec), _spec_dir_world(c, _v_axis_spec), _spec_dir_world(c, _n_axis_spec), r)
+
+## Tone-field stroke detection for one hand: entering a new field flashes it and plays its note.
+## Returns the note struck this frame, or -1.
+func _stroke_handpan(hand_spec: Vector3, is_left: bool) -> int:
+	var idx := 0 if is_left else 1
+	var pan := handpans[idx]
+	if pan == null:
+		return -1
+	var c := _center_l_spec if is_left else _center_r_spec
+	var rel := hand_spec - c
+	var p2 := Vector2(rel.dot(_u_axis_spec), rel.dot(_v_axis_spec))
+	var r := preset.orbit_radius_m
+	var field := -1
+	if absf(rel.dot(_n_axis_spec)) <= STROKE_PLANE_TOL_M and p2.length() >= r * STROKE_RADIUS_MIN_RATIO and p2.length() <= r * STROKE_RADIUS_MAX_RATIO:
+		field = HandpanProp.field_at_angle(atan2(p2.y, p2.x), STROKE_WINDOW_RAD)
+	var prev := _prev_field[idx]
+	_prev_field[idx] = field
+	if field < 0 or field == prev:
+		return -1
+	pan.strike(field)
+	return pan.note_of_field(field)
+
+func _update_handpans(dt: float, left_spec: Vector3, right_spec: Vector3) -> void:
+	var note_l := _stroke_handpan(left_spec, true) if hand_mode != ZenoEnums.HandMode.RIGHT_ONLY else -1
+	var note_r := _stroke_handpan(right_spec, false) if hand_mode != ZenoEnums.HandMode.LEFT_ONLY else -1
+	# Mirrored circles strike the same note with both hands together: play it once.
+	for note in ([note_l] if note_l == note_r else [note_l, note_r]):
+		if note >= 0:
+			_play_sfx(HANDPAN_SFX_PREFIX + str(note))
+			last_note = note
+			notes_played += 1
+	for pan in handpans:
+		if pan != null:
+			pan.update_prop(dt)
 
 func _dir_sign_left() -> float:
 	return 1.0 if _outward_sweep else -1.0
@@ -135,6 +221,11 @@ func _dir_sign_right() -> float:
 func _layout_progress_beads(progress_ratio: float) -> void:
 	var r := preset.orbit_radius_m
 	var lit_count := int(floor(clampf(progress_ratio, 0.0, 1.0) * float(PROGRESS_SEGMENTS) + 0.001))
+	var fields_lit := int(floor(clampf(progress_ratio, 0.0, 1.0) * float(HandpanProp.TONE_FIELDS) + 0.001))
+	if handpans[0] != null:
+		handpans[0].set_progress(0.0, _dir_sign_left(), fields_lit)
+	if handpans[1] != null:
+		handpans[1].set_progress(PI, _dir_sign_right(), fields_lit)
 	_layout_hand_progress_beads(_center_l_spec, r, 0.0, _dir_sign_left(), lit_count, RING_LEFT_COL, _left_progress_beads, _left_progress_mats)
 	_layout_hand_progress_beads(_center_r_spec, r, PI, _dir_sign_right(), lit_count, RING_RIGHT_COL, _right_progress_beads, _right_progress_mats)
 
@@ -196,6 +287,7 @@ func update_mechanic(
 
 	_guide_phase = fmod(_guide_phase + dt * preset.orbit_cadence_hz * TAU, TAU)
 	_update_sparks()
+	_update_handpans(dt, curr_left_local_spec, curr_right_local_spec)
 
 	var min_r := maxf(0.10, preset.orbit_radius_m * 0.55)
 	var step_delta := 0.0
@@ -256,6 +348,10 @@ func simulate_auto_action() -> void:
 	_complete_circle()
 
 func clear_arena() -> void:
+	for i in range(2):
+		if handpans[i] != null:
+			_retire_node(handpans[i])
+		handpans[i] = null
 	_left_ring = null
 	_right_ring = null
 	_left_sparks.clear()

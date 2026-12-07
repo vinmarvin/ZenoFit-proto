@@ -34,7 +34,7 @@ var _dwell_s: float = 0.0
 var _smooth_all_the_way: bool = true
 var _spawn_idx: int = 0
 
-func requires_hand_tracking() -> bool:
+func requires_hands() -> bool:
 	return false
 
 func _on_start() -> void:

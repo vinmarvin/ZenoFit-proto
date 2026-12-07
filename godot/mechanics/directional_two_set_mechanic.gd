@@ -11,10 +11,13 @@ extends TwoSetTensionMechanic
 ##  - Travel must take >= MIN_TRAVEL_S (controlled tempo) and stay in the corridor
 ##    (>= MIN_ZONE_RATIO of frames; leaving it > MAX_OFF_PATH_S disarms the rep).
 ##  - Consecutive reps are at least MIN_REP_CYCLE_S apart (the return must be real too).
+## Both hands move AT THE SAME TIME: each hand arms, travels and lands on its own (a hand that lands
+## first just waits at its target), and a rejected hand is named in the hint so the player knows
+## which side to redo. Every arm / land / reject / rep is logged as "[Rep] ..." for playtests.
 
 const START_PROGRESS_MAX: float = 0.15
 const END_PROGRESS_MIN: float = 0.88
-const MIN_TRAVEL_S: float = 0.45
+const MIN_TRAVEL_S: float = 0.35
 const MIN_ZONE_RATIO: float = 0.60
 const MAX_OFF_PATH_S: float = 0.35
 const MIN_REP_CYCLE_S: float = 0.90
@@ -49,6 +52,21 @@ var _reject_hint_s: float = 0.0
 func _build_calibrated_waypoints() -> void:
 	pass
 
+## Keep every waypoint out of the desk zone (ComfortProfile.clear_desk_zone) so a rep path never
+## runs into the desk. Mechanics with a natural fix (e.g. Bicep Curl's start angle) apply it first.
+func _apply_desk_clearance() -> void:
+	for i in range(_left_waypoints.size()):
+		_left_waypoints[i] = profile.clear_desk_zone(_left_waypoints[i])
+	for i in range(_right_waypoints.size()):
+		_right_waypoints[i] = profile.clear_desk_zone(_right_waypoints[i])
+
+## Reach diagnostics report the full rep paths, not just the props on screen.
+func get_reach_debug_points() -> Array[Vector3]:
+	var out: Array[Vector3] = []
+	out.append_array(_left_waypoints)
+	out.append_array(_right_waypoints)
+	return out
+
 func _on_start() -> void:
 	_reset_two_set_state()
 	_left_primed = false
@@ -57,8 +75,10 @@ func _on_start() -> void:
 	_right_hit = false
 	_rep_elapsed_s = 0.0
 	_build_calibrated_waypoints()
+	_apply_desk_clearance()
 	_setup_tension_guides()
 	_spawn_set_targets()
+	_spawn_held_swords()
 	status_hint = _get_initial_cue()
 
 func _get_initial_cue() -> String:
@@ -104,45 +124,111 @@ func _retire_targets() -> void:
 	_left_target_node = null
 	_right_target_node = null
 
-## Optional themed end-target prop (`ZenPropTarget` GLB path); "" keeps the generated orb/box.
-func _get_target_prop_path() -> String:
-	return ""
+## Hand-held wooden sword (`WoodenSwordProp.Wood`), or -1 for none. Mechanics that return a
+## wood get a sword in each used hand that follows the palm, plus a translucent "ghost" sword at
+## the end target showing the pose to finish in.
+## Fingers wrap the sword handle while the round runs.
+func get_hand_pose_override() -> int:
+	return HAND_POSE_GRIP if _get_held_sword_wood() >= 0 else super.get_hand_pose_override()
 
-func _get_target_prop_scale() -> float:
+func _get_held_sword_wood() -> int:
+	return -1
+
+## Blade direction (chest-local SpecSpace) for a sword gripped at `hand_spec`.
+func _sword_blade_dir_spec(_hand: int, _hand_spec: Vector3) -> Vector3:
+	return Vector3(0.0, 0.0, 1.0)
+
+## Uniform scale of the ghost sword target (1.0 = same size as the held sword).
+func _sword_ghost_scale() -> float:
 	return 1.0
 
 func _create_target_visual(col: Color) -> Node3D:
-	var prop_path := _get_target_prop_path()
-	if prop_path != "":
-		var prop_root := _create_prop_target(prop_path, col)
-		if prop_root != null:
-			return prop_root
+	var wood := _get_held_sword_wood()
+	if wood >= 0:
+		var ghost_root := _create_sword_ghost_target(wood, col)
+		if ghost_root != null:
+			return ghost_root
 	if _use_box_targets:
 		return create_target_box(Vector3(0.11, 0.11, 0.11), col, 0.88)
 	return create_glow_orb(0.062, col, 0.90)
 
-## Themed prop + the same soft hit-area halo and thin ring the orb/box targets use.
-func _create_prop_target(prop_path: String, col: Color) -> Node3D:
-	var prop := ZenPropTarget.new()
-	if not prop.setup(prop_path, col, _get_target_prop_scale()):
-		prop.free()
+## Ghost sword (oriented later in _orient_sword_ghost) inside the usual soft halo + thin ring.
+func _create_sword_ghost_target(wood: int, col: Color) -> Node3D:
+	var ghost := WoodenSwordProp.new()
+	if not ghost.setup(wood, col, true):
+		ghost.free()
 		return null
 	var root := Node3D.new()
-	root.name = "PropTarget"
-	root.add_child(prop)
-	var halo_r := 0.075
+	root.name = "SwordGhostTarget"
+	root.add_child(ghost)
+	var halo_r := 0.07
 	var fade_sphere := SphereMesh.new()
 	fade_sphere.radius = halo_r
 	fade_sphere.height = halo_r * 2.0
 	fade_sphere.radial_segments = 18
 	fade_sphere.rings = 12
-	_attach_mesh(fade_sphere, create_soft_fade_material(col.lightened(0.15), 0.22, 2.4), root)
+	_attach_mesh(fade_sphere, create_soft_fade_material(col.lightened(0.15), 0.20, 2.4), root)
 	var ring := make_thin_torus(halo_r * 0.98, 0.003, 28, 8)
 	var ring_mi := _attach_mesh(ring, _make_clean_material(col.lightened(0.20), 0.45, 0.60), root)
 	ring_mi.rotation_degrees = Vector3(90.0, 0.0, 0.0)
 	if arena_root != null:
 		arena_root.add_child(root)
 	return root
+
+func _orient_sword_ghost(target_root: Node3D, hand: int, target_spec: Vector3) -> void:
+	if target_root == null:
+		return
+	for c in target_root.get_children():
+		if c is WoodenSwordProp:
+			var bd := _spec_dir_to_world(target_spec, _sword_blade_dir_spec(hand, target_spec))
+			var side := _spec_dir_to_world(target_spec, Vector3.RIGHT)
+			(c as WoodenSwordProp).place(Vector3.ZERO, bd, side, true)
+			(c as WoodenSwordProp).scale = Vector3.ONE * _sword_ghost_scale()
+
+func _spec_dir_to_world(p_spec: Vector3, d_spec: Vector3) -> Vector3:
+	if body_frame == null:
+		return SpecSpace.to_godot(d_spec)
+	return body_frame.to_godot_world(p_spec + d_spec) - body_frame.to_godot_world(p_spec)
+
+var held_swords: Array[WoodenSwordProp] = [null, null]
+
+func _spawn_held_swords() -> void:
+	_retire_held_swords()
+	var wood := _get_held_sword_wood()
+	if wood < 0 or arena_root == null:
+		return
+	for hand in [ZenoEnums.Hand.LEFT, ZenoEnums.Hand.RIGHT]:
+		var uses := _uses_left_hand() if hand == ZenoEnums.Hand.LEFT else _uses_right_hand()
+		var wps := _left_waypoints if hand == ZenoEnums.Hand.LEFT else _right_waypoints
+		if not uses or wps.size() < 2:
+			continue
+		var sword := WoodenSwordProp.new()
+		if not sword.setup(wood, COL_LEFT_TARGET if hand == ZenoEnums.Hand.LEFT else COL_RIGHT_TARGET):
+			sword.free()
+			continue
+		arena_root.add_child(sword)
+		held_swords[0 if hand == ZenoEnums.Hand.LEFT else 1] = sword
+		_place_held_sword(hand, _get_prime_pos(wps))
+
+func _place_held_sword(hand: int, hand_spec: Vector3) -> void:
+	var sword := held_swords[0 if hand == ZenoEnums.Hand.LEFT else 1]
+	if sword == null or body_frame == null:
+		return
+	var grip = get_hand_grip_world(hand)
+	if grip is Transform3D:
+		# In the player's fist: grip centred in the closed hand, blade out of the thumb side.
+		var g: Transform3D = grip
+		sword.place(g.origin, g.basis.y, g.basis.x)
+		return
+	sword.place(body_frame.to_godot_world(hand_spec),
+		_spec_dir_to_world(hand_spec, _sword_blade_dir_spec(hand, hand_spec)),
+		_spec_dir_to_world(hand_spec, Vector3.RIGHT))
+
+func _retire_held_swords() -> void:
+	for i in range(2):
+		if held_swords[i] != null:
+			_retire_node(held_swords[i])
+		held_swords[i] = null
 
 func _spawn_set_targets() -> void:
 	_retire_targets()
@@ -160,6 +246,7 @@ func _spawn_set_targets() -> void:
 		_left_target_node = _create_target_visual(COL_LEFT_TARGET)
 		_set_node_world_pos(_left_target_node, _get_target_pos(_left_waypoints))
 		_left_target_node.visible = false
+		_orient_sword_ghost(_left_target_node, ZenoEnums.Hand.LEFT, _get_target_pos(_left_waypoints))
 
 	if _uses_right_hand() and _right_waypoints.size() >= 2:
 		_right_prime_node = create_glow_ring(0.085, 0.012, COL_PRIME_RING, 0.72)
@@ -167,6 +254,7 @@ func _spawn_set_targets() -> void:
 		_right_target_node = _create_target_visual(COL_RIGHT_TARGET)
 		_set_node_world_pos(_right_target_node, _get_target_pos(_right_waypoints))
 		_right_target_node.visible = false
+		_orient_sword_ghost(_right_target_node, ZenoEnums.Hand.RIGHT, _get_target_pos(_right_waypoints))
 
 func update_mechanic(
 	dt: float,
@@ -182,6 +270,10 @@ func update_mechanic(
 	_left_roll_deg: float,
 	_right_roll_deg: float
 ) -> void:
+	if _uses_left_hand():
+		_place_held_sword(ZenoEnums.Hand.LEFT, curr_left_local_spec)
+	if _uses_right_hand():
+		_place_held_sword(ZenoEnums.Hand.RIGHT, curr_right_local_spec)
 	if _completed:
 		return
 	if _step_transition(dt):
@@ -231,6 +323,11 @@ func update_mechanic(
 			"Keep hands inside the glowing tension path!",
 			"Jaga tangan di dalam jalur cahaya!"
 		)
+	elif _uses_left_hand() and _uses_right_hand() and _left_hit != _right_hit:
+		status_hint = ZenoI18n.pick(
+			"%s is there — bring the %s up to its target too",
+			"%s sudah sampai — bawa tangan %s ke targetnya juga"
+		) % [_hand_name(ZenoEnums.Hand.LEFT if _left_hit else ZenoEnums.Hand.RIGHT), ZenoI18n.pick("right hand", "kanan") if _left_hit else ZenoI18n.pick("left hand", "kiri")]
 	elif (_left_primed or not _uses_left_hand()) and (_right_primed or not _uses_right_hand()):
 		if not ((_left_hit or not _uses_left_hand()) and (_right_hit or not _uses_right_hand())):
 			var active_guide := _right_tension_guide if _right_tension_guide != null else _left_tension_guide
@@ -241,6 +338,7 @@ func update_mechanic(
 	if all_done:
 		_since_last_rep_s = 0.0
 		var used_hand := ZenoEnums.Hand.LEFT if hand_mode == ZenoEnums.HandMode.LEFT_ONLY else ZenoEnums.Hand.RIGHT
+		_rep_log("REP %d" % (reps_done + 1))
 		_complete_rep(used_hand, _rep_elapsed_s, _get_set_direction_label(current_set))
 		if not _completed and not _in_set_transition:
 			_spawn_set_targets()
@@ -274,8 +372,21 @@ func _disarm(hand: int) -> void:
 
 func _reject(hand: int, hint: String) -> void:
 	_disarm(hand)
-	_reject_hint = hint
+	_reject_hint = "%s: %s" % [_hand_name(hand), hint]
 	_reject_hint_s = 1.6
+	_rep_log("%s REJECT %s" % [_hand_tag(hand), hint])
+
+func _hand_name(hand: int) -> String:
+	return ZenoI18n.pick("Left hand", "Tangan kiri") if hand == ZenoEnums.Hand.LEFT else ZenoI18n.pick("Right hand", "Tangan kanan")
+
+func _hand_tag(hand: int) -> String:
+	return "L" if hand == ZenoEnums.Hand.LEFT else "R"
+
+## Playtest diagnostics (one line per event, never per frame).
+func _rep_log(msg: String) -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	print("[Rep] %s set%d %s" % [str(ZenoEnums.ExerciseId.find_key(exercise_id)), current_set, msg])
 
 ## Directional progress 0 (set start) -> 1 (set target) along the calibrated path.
 func _directional_progress(eval: Dictionary) -> float:
@@ -295,6 +406,7 @@ func _step_hand_rep(hand: int, pos: Vector3, eval: Dictionary, waypoints: Array[
 			_set_primed(hand, true)
 			spawn_prime_vfx(_get_prime_pos(waypoints), COL_PRIME_RING)
 			_play_haptic("play_haptic_light_touch", hand)
+			_rep_log("%s ARM" % _hand_tag(hand))
 		return
 	# Armed: track a controlled, in-corridor journey toward the target.
 	_travel_s[h] = float(_travel_s[h]) + dt
@@ -305,7 +417,7 @@ func _step_hand_rep(hand: int, pos: Vector3, eval: Dictionary, waypoints: Array[
 	else:
 		_off_path_s[h] = float(_off_path_s[h]) + dt
 		if float(_off_path_s[h]) > MAX_OFF_PATH_S:
-			_reject(hand, ZenoI18n.pick("Left the path — return to the start ring", "Keluar jalur — kembali ke cincin awal"))
+			_reject(hand, ZenoI18n.pick("left the path — return to the start ring", "keluar jalur — kembali ke cincin awal"))
 			return
 	if p <= START_PROGRESS_MAX * 0.5:
 		# Still parked at the start: keep the clock fresh so idling there never counts as travel.
@@ -317,11 +429,12 @@ func _step_hand_rep(hand: int, pos: Vector3, eval: Dictionary, waypoints: Array[
 	if p >= END_PROGRESS_MIN and pos.distance_to(target) <= hit_r + ZenoGeometry.DEFAULT_HAND_TIP_RADIUS_M:
 		var zone_ratio := float(_zone_frames[h]) / maxf(1.0, float(_total_frames[h]))
 		if float(_travel_s[h]) < MIN_TRAVEL_S:
-			_reject(hand, ZenoI18n.pick("Too fast — move slowly and with control", "Terlalu cepat — gerakkan pelan dan terkontrol"))
+			_reject(hand, ZenoI18n.pick("too fast — move slowly and with control", "terlalu cepat — gerakkan pelan dan terkontrol") + " (%.2fs)" % float(_travel_s[h]))
 			return
 		if zone_ratio < MIN_ZONE_RATIO:
-			_reject(hand, ZenoI18n.pick("Follow the glowing path all the way", "Ikuti jalur cahaya sampai ujung"))
+			_reject(hand, ZenoI18n.pick("follow the glowing path all the way", "ikuti jalur cahaya sampai ujung") + " (%d%%)" % int(zone_ratio * 100.0))
 			return
+		_rep_log("%s LAND travel=%.2fs zone=%d%%" % [_hand_tag(hand), float(_travel_s[h]), int(zone_ratio * 100.0)])
 		if hand == ZenoEnums.Hand.LEFT:
 			_left_hit = true
 			if _left_target_node != null:
@@ -348,11 +461,13 @@ func simulate_auto_action() -> void:
 
 func clear_arena() -> void:
 	_retire_targets()
+	_retire_held_swords()
 	super.clear_arena()
 
 func apply_target_distance_offset(new_offset_m: float) -> void:
 	super.apply_target_distance_offset(new_offset_m)
 	_build_calibrated_waypoints()
+	_apply_desk_clearance()
 	if _left_tension_guide != null:
 		_left_tension_guide.retire()
 		_left_tension_guide = null
@@ -368,4 +483,8 @@ func apply_target_distance_offset(new_offset_m: float) -> void:
 		_set_node_world_pos(_left_target_node, _get_target_pos(_left_waypoints))
 	if _right_target_node != null and _right_waypoints.size() >= 2:
 		_set_node_world_pos(_right_target_node, _get_target_pos(_right_waypoints))
+	if _left_target_node != null and _left_waypoints.size() >= 2:
+		_orient_sword_ghost(_left_target_node, ZenoEnums.Hand.LEFT, _get_target_pos(_left_waypoints))
+	if _right_target_node != null and _right_waypoints.size() >= 2:
+		_orient_sword_ghost(_right_target_node, ZenoEnums.Hand.RIGHT, _get_target_pos(_right_waypoints))
 

@@ -35,7 +35,7 @@ func _build_calibrated_waypoints() -> void:
 	_right_waypoints = _build_lateral_arc(profile.get_shoulder_local(ZenoEnums.Hand.RIGHT), profile.get_arm_length_m(ZenoEnums.Hand.RIGHT), 1.0)
 
 func _build_lateral_arc(shoulder: Vector3, arm_len: float, side_sign: float) -> Array[Vector3]:
-	var reach := clampf(arm_len * 0.80, 0.38, 0.54)
+	var reach := clampf(arm_len * 0.80, 0.38, 0.68)
 	var plane := deg_to_rad(SCAPULAR_PLANE_DEG)
 	var z_base := HAND_FORWARD_BIAS_M + get_target_distance_offset_m()
 	var pts: Array[Vector3] = []
@@ -49,3 +49,14 @@ func _build_lateral_arc(shoulder: Vector3, arm_len: float, side_sign: float) -> 
 			clampf(z_base + out * sin(plane), 0.04, 0.60)
 		))
 	return pts
+
+## Held prop: a short white-oak wooden sword in each hand, blade pointing forward (slightly up)
+## the whole way, so both blades rise level with the shoulders at the top of the raise.
+const SWORD_PITCH_DEG: float = 10.0
+
+func _get_held_sword_wood() -> int:
+	return WoodenSwordProp.Wood.WHITE_OAK
+
+func _sword_blade_dir_spec(_hand: int, _hand_spec: Vector3) -> Vector3:
+	var p := deg_to_rad(SWORD_PITCH_DEG)
+	return Vector3(0.0, sin(p), cos(p))

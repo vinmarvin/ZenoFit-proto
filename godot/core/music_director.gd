@@ -3,7 +3,7 @@ extends RefCounted
 
 ## Pure state -> background-music mapping used by Main to drive Platform.play_music().
 ## Tracks live in res://assets/audio/ and are imported with loop=true.
-##   - "menu"             : MainMenu_BGM.ogg      (Welcome, Main Menu, Library, Preview, Tutorial, Credits)
+##   - "menu"             : MainMenu_BGM.ogg      (Main Menu, Library, Preview, Tutorial, Credits)
 ##   - "workout_play"     : Workout_Play.ogg      (whole active session: Session Start -> Rounds -> Paused)
 ##   - "workout_complete" : Workout_Complete.ogg  (looped while the Results screen stays open)
 ## Overlay screens (Settings, Exit Confirm, Calibration) keep whichever track is already

@@ -1,7 +1,8 @@
 extends Node
 
 ## Platform abstraction autoload isolating OpenXR device features, Session Input Lock,
-## haptics, passthrough, recenter signaling, procedural spatial audio SFX, and the
+## haptics, passthrough, recenter signaling, gameplay SFX (recorded OGG samples from
+## res://assets/audio/sfx/ with procedural fallbacks), and the
 ## looped background music (Main Menu / Workout Play / Workout Complete, see ZenoMusic).
 
 signal tracking_origin_recentered()
@@ -32,15 +33,30 @@ const MUSIC_SILENT_DB := -80.0
 const MUSIC_FADE_FLOOR_DB := -40.0
 const MUSIC_SHUTDOWN_DRAIN_MS := 60
 
+## Recorded SFX samples (originals in asset/Audio/, imported loop=false). Each one replaces the
+## procedural sound with the same key; a missing file falls back to the synthesized version.
+const SFX_SAMPLE_PATHS := {
+	"wood_crack": "res://assets/audio/sfx/WoodHit.ogg",
+	"orb_charge": "res://assets/audio/sfx/OrbCharge.ogg",
+}
+## Combo pitch rise per streak step (procedural tones vs. recorded samples, which sound unnatural pitched far).
+const SFX_STREAK_PITCH_STEP := 0.025
+const SFX_SAMPLE_STREAK_PITCH_STEP := 0.012
+## Small random pitch spread on recorded samples so repeated hits do not sound machine-gunned.
+const SFX_SAMPLE_PITCH_JITTER := 0.03
+const SFX_STOP_FADE_S := 0.12
+
 var _sfx_players: Dictionary = {}
 var _sfx_bank: Dictionary = {}
+var _sfx_sample_keys: Dictionary = {}
+var _sfx_tweens: Dictionary = {}
+var _sfx_rng := RandomNumberGenerator.new()
 var _music_players: Dictionary = {}
 var _music_tweens: Dictionary = {}
-var _hand_pinch_state: Dictionary = {ZenoEnums.Hand.LEFT: false, ZenoEnums.Hand.RIGHT: false}
 var _ctrl_trigger_state: Dictionary = {ZenoEnums.Hand.LEFT: false, ZenoEnums.Hand.RIGHT: false}
 
 func _ready() -> void:
-	_init_procedural_audio()
+	_init_sfx()
 	_init_music_players()
 
 func initialize_platform() -> bool:
@@ -160,41 +176,6 @@ static func compute_controller_curls(trigger: float, grip: float) -> PackedFloat
 		wrap
 	])
 
-const _FINGER_JOINTS := [
-	[XRHandTracker.HAND_JOINT_THUMB_METACARPAL, XRHandTracker.HAND_JOINT_THUMB_PHALANX_PROXIMAL, XRHandTracker.HAND_JOINT_THUMB_PHALANX_DISTAL, XRHandTracker.HAND_JOINT_THUMB_TIP],
-	[XRHandTracker.HAND_JOINT_INDEX_FINGER_METACARPAL, XRHandTracker.HAND_JOINT_INDEX_FINGER_PHALANX_PROXIMAL, XRHandTracker.HAND_JOINT_INDEX_FINGER_PHALANX_DISTAL, XRHandTracker.HAND_JOINT_INDEX_FINGER_TIP],
-	[XRHandTracker.HAND_JOINT_MIDDLE_FINGER_METACARPAL, XRHandTracker.HAND_JOINT_MIDDLE_FINGER_PHALANX_PROXIMAL, XRHandTracker.HAND_JOINT_MIDDLE_FINGER_PHALANX_DISTAL, XRHandTracker.HAND_JOINT_MIDDLE_FINGER_TIP],
-	[XRHandTracker.HAND_JOINT_RING_FINGER_METACARPAL, XRHandTracker.HAND_JOINT_RING_FINGER_PHALANX_PROXIMAL, XRHandTracker.HAND_JOINT_RING_FINGER_PHALANX_DISTAL, XRHandTracker.HAND_JOINT_RING_FINGER_TIP],
-	[XRHandTracker.HAND_JOINT_PINKY_FINGER_METACARPAL, XRHandTracker.HAND_JOINT_PINKY_FINGER_PHALANX_PROXIMAL, XRHandTracker.HAND_JOINT_PINKY_FINGER_PHALANX_DISTAL, XRHandTracker.HAND_JOINT_PINKY_FINGER_TIP]
-]
-
-## Real finger curls from OpenXR hand joints: bend between metacarpal and fingertip segment.
-func compute_hand_tracker_curls(ht: XRHandTracker) -> PackedFloat32Array:
-	var out := PackedFloat32Array([0.2, 0.2, 0.2, 0.2, 0.2])
-	if ht == null:
-		return out
-	for f in range(5):
-		var j: Array = _FINGER_JOINTS[f]
-		var ok := true
-		for jid in j:
-			if not _is_hand_joint_pos_valid(ht, int(jid)):
-				ok = false
-				break
-		if not ok:
-			continue
-		var p0 := ht.get_hand_joint_transform(int(j[0])).origin
-		var p1 := ht.get_hand_joint_transform(int(j[1])).origin
-		var p2 := ht.get_hand_joint_transform(int(j[2])).origin
-		var p3 := ht.get_hand_joint_transform(int(j[3])).origin
-		var base_dir := p1 - p0
-		var tip_dir := p3 - p2
-		if base_dir.length_squared() < 1e-6 or tip_dir.length_squared() < 1e-6:
-			continue
-		var bend := base_dir.angle_to(tip_dir)
-		var max_bend := PI * 0.55 if f == 0 else PI * 0.95
-		out[f] = clampf(bend / max_bend, 0.0, 1.0)
-	return out
-
 func get_controller_profile(ctrl: XRController3D) -> String:
 	if ctrl == null:
 		return ""
@@ -206,63 +187,6 @@ func get_controller_profile(ctrl: XRController3D) -> String:
 func is_controller_hand_interaction_profile(ctrl: XRController3D) -> bool:
 	return get_controller_profile(ctrl).to_lower().contains("hand_interaction")
 
-func _is_hand_joint_pos_valid(ht: XRHandTracker, joint: int) -> bool:
-	return (ht.get_hand_joint_flags(joint) & XRHandTracker.HAND_JOINT_FLAG_POSITION_VALID) != 0
-
-func _is_hand_joint_ori_valid(ht: XRHandTracker, joint: int) -> bool:
-	return (ht.get_hand_joint_flags(joint) & XRHandTracker.HAND_JOINT_FLAG_ORIENTATION_VALID) != 0
-
-## Resolves an upright OpenXR palm basis (-Z fingers, +Y back of hand, -X right thumb / +X left thumb)
-## in tracker-local space. Prefers the 3D wrist+knuckle anatomical triangle (immune to XR runtime
-## quaternion conventions), then converts Godot's XRHandTracker humanoid bone basis (+Y fingers,
-## -Z back of hand) via ZenoHandVisual.humanoid_joint_to_palm_basis().
-func compute_hand_tracker_palm_basis(
-	ht: XRHandTracker,
-	hand: int,
-	fallback_joint_xf: Transform3D = Transform3D.IDENTITY,
-	has_joint_ori: bool = false
-) -> Basis:
-	var is_left := hand == ZenoEnums.Hand.LEFT
-	if ht != null:
-		var w_ok := _is_hand_joint_pos_valid(ht, XRHandTracker.HAND_JOINT_WRIST)
-		var i_ok := _is_hand_joint_pos_valid(ht, XRHandTracker.HAND_JOINT_INDEX_FINGER_PHALANX_PROXIMAL)
-		var p_ok := _is_hand_joint_pos_valid(ht, XRHandTracker.HAND_JOINT_PINKY_FINGER_PHALANX_PROXIMAL)
-		if w_ok and i_ok and p_ok:
-			var w_xf := ht.get_hand_joint_transform(XRHandTracker.HAND_JOINT_WRIST)
-			var i_xf := ht.get_hand_joint_transform(XRHandTracker.HAND_JOINT_INDEX_FINGER_PHALANX_PROXIMAL)
-			var p_xf := ht.get_hand_joint_transform(XRHandTracker.HAND_JOINT_PINKY_FINGER_PHALANX_PROXIMAL)
-			var m_pos := (i_xf.origin + p_xf.origin) * 0.5
-			if _is_hand_joint_pos_valid(ht, XRHandTracker.HAND_JOINT_MIDDLE_FINGER_PHALANX_PROXIMAL):
-				var m_xf := ht.get_hand_joint_transform(XRHandTracker.HAND_JOINT_MIDDLE_FINGER_PHALANX_PROXIMAL)
-				if m_xf.origin.is_finite():
-					m_pos = m_xf.origin
-			if ZenoHandVisual.can_build_palm_basis_from_joints(w_xf.origin, i_xf.origin, m_pos, p_xf.origin):
-				return ZenoHandVisual.palm_basis_from_joints(w_xf.origin, i_xf.origin, m_pos, p_xf.origin, is_left)
-	if has_joint_ori and _is_xform_finite(fallback_joint_xf) and absf(fallback_joint_xf.basis.determinant()) > 1e-6:
-		return ZenoHandVisual.humanoid_joint_to_palm_basis(fallback_joint_xf.basis)
-	if ht != null and _is_hand_joint_pos_valid(ht, XRHandTracker.HAND_JOINT_WRIST) and _is_hand_joint_pos_valid(ht, XRHandTracker.HAND_JOINT_INDEX_FINGER_PHALANX_PROXIMAL):
-		var w_only := ht.get_hand_joint_transform(XRHandTracker.HAND_JOINT_WRIST).origin
-		var i_only := ht.get_hand_joint_transform(XRHandTracker.HAND_JOINT_INDEX_FINGER_PHALANX_PROXIMAL).origin
-		var dir := i_only - w_only
-		if dir.is_finite() and dir.length() > 0.02:
-			var f := dir.normalized()
-			var up_ref := Vector3.UP if absf(f.dot(Vector3.UP)) < 0.95 else Vector3.RIGHT
-			var aim_x := f.cross(up_ref).normalized()
-			var aim_y := aim_x.cross(f).normalized()
-			return ZenoHandVisual.aim_to_palm_basis(Basis(aim_x, aim_y, -f), is_left)
-	return ZenoHandVisual.aim_to_palm_basis(Basis.IDENTITY, is_left)
-
-func get_hand_tracker(hand: int) -> XRHandTracker:
-	var tracker_name := &"/user/hand_tracker/left" if hand == ZenoEnums.Hand.LEFT else &"/user/hand_tracker/right"
-	var tracker := XRServer.get_tracker(tracker_name)
-	if tracker is XRHandTracker:
-		var ht := tracker as XRHandTracker
-		if ht.has_tracking_data \
-			and ht.hand_tracking_source != XRHandTracker.HAND_TRACKING_SOURCE_CONTROLLER \
-			and ht.hand_tracking_source != XRHandTracker.HAND_TRACKING_SOURCE_NOT_TRACKED:
-			return ht
-	return null
-
 func is_controller_connected(ctrl: XRController3D = null) -> bool:
 	if not is_xr_active:
 		return true
@@ -271,140 +195,13 @@ func is_controller_connected(ctrl: XRController3D = null) -> bool:
 	var xf := ctrl.global_transform if ctrl.is_inside_tree() else ctrl.transform
 	return _is_xform_finite(xf)
 
-func is_hand_interaction_active(ctrl: XRController3D = null) -> bool:
-	if not is_xr_active or ctrl == null or not ctrl.get_has_tracking_data() or not is_controller_hand_interaction_profile(ctrl):
-		return false
-	var xf := ctrl.global_transform if ctrl.is_inside_tree() else ctrl.transform
-	return _is_xform_finite(xf)
-
-func is_hand_tracking_available(hand: int, ctrl: XRController3D = null) -> bool:
-	return get_hand_tracker(hand) != null or is_hand_interaction_active(ctrl)
-
-## Outside active rounds, follow whichever XR input hardware is currently live so menus never deadlock.
-func resolve_menu_input_mode(left_ctrl: XRController3D, right_ctrl: XRController3D, preferred_mode: int) -> int:
-	if not is_xr_active:
-		return preferred_mode
-	var ctrl_live := is_controller_connected(left_ctrl) or is_controller_connected(right_ctrl)
-	var hand_live := is_hand_tracking_available(ZenoEnums.Hand.LEFT, left_ctrl) or is_hand_tracking_available(ZenoEnums.Hand.RIGHT, right_ctrl)
-	if preferred_mode == ZenoEnums.InputMode.HAND_TRACKING:
-		if hand_live:
-			return ZenoEnums.InputMode.HAND_TRACKING
-		if ctrl_live:
-			return ZenoEnums.InputMode.CONTROLLER
-		return ZenoEnums.InputMode.HAND_TRACKING
-	if ctrl_live:
-		return ZenoEnums.InputMode.CONTROLLER
-	if hand_live:
-		return ZenoEnums.InputMode.HAND_TRACKING
-	return ZenoEnums.InputMode.CONTROLLER
-
-## Session Input Lock: strictly reads ONLY the chosen input source (never switches mid-session).
-func sample_input_pose(
-	hand: int,
-	ctrl: XRController3D,
-	locked_input_mode: int = ZenoEnums.InputMode.CONTROLLER
-) -> Dictionary:
-	if locked_input_mode == ZenoEnums.InputMode.HAND_TRACKING:
-		var ht := get_hand_tracker(hand)
-		if ht != null:
-			var palm_ok := _is_hand_joint_pos_valid(ht, XRHandTracker.HAND_JOINT_PALM)
-			var wrist_ok := _is_hand_joint_pos_valid(ht, XRHandTracker.HAND_JOINT_WRIST)
-			if palm_ok or wrist_ok:
-				var anchor_joint := XRHandTracker.HAND_JOINT_PALM if palm_ok else XRHandTracker.HAND_JOINT_WRIST
-				var palm := ht.get_hand_joint_transform(anchor_joint)
-				if _is_xform_finite(palm):
-					var local_origin := palm.origin
-					if not palm_ok and wrist_ok and _is_hand_joint_pos_valid(ht, XRHandTracker.HAND_JOINT_MIDDLE_FINGER_PHALANX_PROXIMAL):
-						var mid_knuck := ht.get_hand_joint_transform(XRHandTracker.HAND_JOINT_MIDDLE_FINGER_PHALANX_PROXIMAL)
-						if _is_xform_finite(mid_knuck):
-							local_origin = palm.origin.lerp(mid_knuck.origin, 0.5)
-					var thumb_ok := _is_hand_joint_pos_valid(ht, XRHandTracker.HAND_JOINT_THUMB_TIP)
-					var idx_ok := _is_hand_joint_pos_valid(ht, XRHandTracker.HAND_JOINT_INDEX_FINGER_TIP)
-					var mid_ok := _is_hand_joint_pos_valid(ht, XRHandTracker.HAND_JOINT_MIDDLE_FINGER_TIP)
-					var thumb := ht.get_hand_joint_transform(XRHandTracker.HAND_JOINT_THUMB_TIP) if thumb_ok else Transform3D.IDENTITY
-					var idx := ht.get_hand_joint_transform(XRHandTracker.HAND_JOINT_INDEX_FINGER_TIP) if idx_ok else Transform3D.IDENTITY
-					var mid := ht.get_hand_joint_transform(XRHandTracker.HAND_JOINT_MIDDLE_FINGER_TIP) if mid_ok else Transform3D.IDENTITY
-					thumb_ok = thumb_ok and _is_xform_finite(thumb)
-					idx_ok = idx_ok and _is_xform_finite(idx)
-					mid_ok = mid_ok and _is_xform_finite(mid)
-					var pinch_dist := thumb.origin.distance_to(idx.origin) if (thumb_ok and idx_ok) else 999.0
-					var grasp_dist := local_origin.distance_to(mid.origin) if mid_ok else 999.0
-					var ext_active := is_hand_interaction_active(ctrl)
-					var ext_pinch := ctrl.get_float("trigger") if ext_active else 0.0
-					var ext_grasp := ctrl.get_float("grip") if ext_active else 0.0
-					var turn_on := (thumb_ok and idx_ok and pinch_dist <= 0.032) or ext_pinch >= 0.65
-					var turn_off := ((not (thumb_ok and idx_ok)) or pinch_dist >= 0.050) and ext_pinch <= 0.35
-					var pinching := _update_hysteresis(_hand_pinch_state, hand, turn_on, turn_off)
-					var grasping := (mid_ok and grasp_dist <= 0.075) or ext_grasp >= 0.50
-					var parent_3d := ctrl.get_parent() as Node3D if ctrl != null else null
-					var has_parent := parent_3d != null and parent_3d.is_inside_tree() and _is_xform_finite(parent_3d.global_transform)
-					var local_palm_basis := compute_hand_tracker_palm_basis(ht, hand, palm, _is_hand_joint_ori_valid(ht, anchor_joint))
-					var world_origin: Vector3 = (parent_3d.global_transform * local_origin) if has_parent else local_origin
-					var world_palm_basis: Basis = (parent_3d.global_transform.basis.orthonormalized() * local_palm_basis).orthonormalized() if has_parent else local_palm_basis
-					if world_origin.is_finite() and world_palm_basis.x.is_finite() and world_palm_basis.y.is_finite() and world_palm_basis.z.is_finite():
-						var thumb_axis := Vector3(-1.0, 0.0, 0.0) if hand == ZenoEnums.Hand.RIGHT else Vector3(1.0, 0.0, 0.0)
-						var roll_deg := ZenoGeometry.compute_twist_roll_deg(world_palm_basis, thumb_axis)
-						var fwd_world := (-world_palm_basis.z).normalized() if world_palm_basis.z.length_squared() > 0.0001 else Vector3(0.0, 0.0, -1.0)
-						return {
-							"tracked": true,
-							"origin_world": world_origin,
-							"forward_world": fwd_world,
-							"roll_deg": roll_deg,
-							"pinch": pinching,
-							"grasp": grasping,
-							"basis_world": world_palm_basis,
-							"curls": compute_hand_tracker_curls(ht),
-							"source": "hand_tracking"
-						}
-			_hand_pinch_state[hand] = false
-		elif is_hand_interaction_active(ctrl):
-			var trig_h := ctrl.get_float("trigger")
-			var grip_h := ctrl.get_float("grip")
-			var pinching_h := _update_hysteresis(_hand_pinch_state, hand, trig_h >= 0.65, trig_h <= 0.35)
-			var world_pos_h := ctrl.global_position if ctrl.is_inside_tree() else ctrl.position
-			return {
-				"tracked": true,
-				"origin_world": world_pos_h,
-				"forward_world": _safe_ctrl_forward_world(ctrl),
-				"roll_deg": _ctrl_roll_deg(ctrl),
-				"pinch": pinching_h,
-				"grasp": grip_h >= 0.50 or trig_h >= 0.65,
-				"basis_world": ZenoHandVisual.aim_to_palm_basis(_ctrl_basis_world(ctrl), hand == ZenoEnums.Hand.LEFT),
-				"curls": compute_controller_curls(trig_h, grip_h),
-				"source": "hand_tracking"
-			}
-		if not is_xr_active and ctrl != null:
-			_hand_pinch_state[hand] = false
-			return {
-				"tracked": true,
-				"origin_world": ctrl.global_position if ctrl.is_inside_tree() else ctrl.position,
-				"forward_world": _safe_ctrl_forward_world(ctrl),
-				"roll_deg": _ctrl_roll_deg(ctrl),
-				"pinch": false,
-				"grasp": true,
-				"basis_world": _ctrl_basis_world(ctrl),
-				"curls": compute_controller_curls(0.0, 0.0),
-				"source": "hand_tracking_sim"
-			}
-		_hand_pinch_state[hand] = false
-		var raw_world_pos := ctrl.global_position if (ctrl != null and ctrl.is_inside_tree()) else (ctrl.position if ctrl != null else Vector3.ZERO)
-		var world_pos := raw_world_pos if raw_world_pos.is_finite() else Vector3.ZERO
-		return {
-			"tracked": false,
-			"origin_world": world_pos,
-			"forward_world": _safe_ctrl_forward_world(ctrl),
-			"roll_deg": 0.0,
-			"pinch": false,
-			"grasp": false,
-			"source": "hand_tracking"
-		}
-
-	# Controller Mode (default): read strictly from physical XRController3D
+## Controller-only input: reads strictly from the physical XRController3D (hand tracking is not used).
+func sample_input_pose(hand: int, ctrl: XRController3D) -> Dictionary:
 	if ctrl != null:
 		var has_data := is_controller_connected(ctrl)
 		var trig := ctrl.get_float("trigger") if (is_xr_active and has_data) else 0.0
 		var grip := ctrl.get_float("grip") if (is_xr_active and has_data) else 0.0
-		var trig_pinch := _update_hysteresis(_ctrl_trigger_state, hand, trig >= 0.65, trig <= 0.35) if (is_xr_active and has_data) else false
+		var trig_pressed := _update_hysteresis(_ctrl_trigger_state, hand, trig >= 0.65, trig <= 0.35) if (is_xr_active and has_data) else false
 		if not (is_xr_active and has_data):
 			_ctrl_trigger_state[hand] = false
 		var raw_pos := ctrl.global_position if ctrl.is_inside_tree() else ctrl.position
@@ -415,91 +212,16 @@ func sample_input_pose(
 			"origin_world": world_pos,
 			"forward_world": _safe_ctrl_forward_world(ctrl),
 			"roll_deg": roll_deg,
-			"pinch": trig_pinch,
+			"trigger": trig_pressed,
 			"grasp": grip > 0.50 or trig > 0.60 or not is_xr_active,
 			"basis_world": _ctrl_basis_world(ctrl),
 			"curls": compute_controller_curls(trig, grip),
 			"source": "controller"
 		}
 	_ctrl_trigger_state[hand] = false
-	return {"tracked": not is_xr_active, "origin_world": Vector3.ZERO, "forward_world": Vector3(0.0, 0.0, -1.0), "roll_deg": 0.0, "pinch": false, "grasp": false, "source": "controller"}
+	return {"tracked": not is_xr_active, "origin_world": Vector3.ZERO, "forward_world": Vector3(0.0, 0.0, -1.0), "roll_deg": 0.0, "trigger": false, "grasp": false, "source": "controller"}
 
-func get_ui_pointer_ray(
-	hand: int,
-	ctrl: XRController3D,
-	input_mode: int,
-	head_world_xform: Transform3D = Transform3D.IDENTITY
-) -> Dictionary:
-	if input_mode == ZenoEnums.InputMode.HAND_TRACKING:
-		var ht := get_hand_tracker(hand)
-		var parent_3d := ctrl.get_parent() as Node3D if ctrl != null else null
-		var has_parent := parent_3d != null and parent_3d.is_inside_tree() and _is_xform_finite(parent_3d.global_transform)
-		if ht != null:
-			var aim_joint := -1
-			var aim_local := Transform3D.IDENTITY
-			for candidate in [
-				XRHandTracker.HAND_JOINT_INDEX_FINGER_PHALANX_PROXIMAL,
-				XRHandTracker.HAND_JOINT_PALM,
-				XRHandTracker.HAND_JOINT_WRIST
-			]:
-				if _is_hand_joint_pos_valid(ht, candidate):
-					var xf := ht.get_hand_joint_transform(candidate)
-					if _is_xform_finite(xf):
-						aim_joint = candidate
-						aim_local = xf
-						break
-			if aim_joint != -1:
-				var aim_world: Transform3D = (parent_3d.global_transform * aim_local) if has_parent else aim_local
-				var ray_origin := aim_world.origin
-				var local_aim_basis := compute_hand_tracker_palm_basis(ht, hand, aim_local, _is_hand_joint_ori_valid(ht, aim_joint))
-				var world_aim_basis: Basis = (parent_3d.global_transform.basis.orthonormalized() * local_aim_basis).orthonormalized() if has_parent else local_aim_basis
-				var ray_dir := (-world_aim_basis.z).normalized() if world_aim_basis.z.length_squared() > 0.0001 else Vector3(0.0, 0.0, -1.0)
-				if head_world_xform.origin.is_finite() and head_world_xform.origin.length_squared() > 0.0001:
-					var head_right := Vector3(head_world_xform.basis.x.x, 0.0, head_world_xform.basis.x.z)
-					head_right = head_right.normalized() if (head_right.is_finite() and head_right.length_squared() > 0.0001) else Vector3.RIGHT
-					var side := -1.0 if hand == ZenoEnums.Hand.LEFT else 1.0
-					var shoulder := head_world_xform.origin + head_right * (0.16 * side) + Vector3(0.0, -0.18, 0.0)
-					var aim_vec := ray_origin - shoulder
-					if aim_vec.is_finite() and aim_vec.length_squared() > 0.01:
-						ray_dir = aim_vec.normalized()
-				elif _is_hand_joint_pos_valid(ht, XRHandTracker.HAND_JOINT_INDEX_FINGER_PHALANX_PROXIMAL) and _is_hand_joint_pos_valid(ht, XRHandTracker.HAND_JOINT_WRIST):
-					var idx_local := ht.get_hand_joint_transform(XRHandTracker.HAND_JOINT_INDEX_FINGER_PHALANX_PROXIMAL)
-					var wrist_local := ht.get_hand_joint_transform(XRHandTracker.HAND_JOINT_WRIST)
-					if _is_xform_finite(idx_local) and _is_xform_finite(wrist_local):
-						var idx_world: Vector3 = (parent_3d.global_transform * idx_local).origin if has_parent else idx_local.origin
-						var wrist_world: Vector3 = (parent_3d.global_transform * wrist_local).origin if has_parent else wrist_local.origin
-						var hand_vec := idx_world - wrist_world
-						if hand_vec.is_finite() and hand_vec.length() > 0.02:
-							ray_dir = hand_vec.normalized()
-				if ray_origin.is_finite() and ray_dir.is_finite() and ray_dir.length_squared() > 0.0001:
-					return {
-						"valid": true,
-						"origin": ray_origin,
-						"dir": ray_dir,
-						"source": "hand_tracking"
-					}
-		if ht == null and is_hand_interaction_active(ctrl):
-			var c_orig := ctrl.global_position if ctrl.is_inside_tree() else ctrl.position
-			var c_fwd := (-ctrl.global_transform.basis.z) if ctrl.is_inside_tree() else (-ctrl.transform.basis.z)
-			if c_orig.is_finite() and c_fwd.is_finite() and c_orig.length_squared() > 0.0001 and c_fwd.length_squared() > 0.0001:
-				return {
-					"valid": true,
-					"origin": c_orig,
-					"dir": c_fwd.normalized(),
-					"source": "hand_interaction"
-				}
-		if not is_xr_active and ctrl != null:
-			var sim_orig := ctrl.global_position if ctrl.is_inside_tree() else ctrl.position
-			var sim_fwd := (-ctrl.global_transform.basis.z) if ctrl.is_inside_tree() else (-ctrl.transform.basis.z)
-			if sim_orig.is_finite() and sim_fwd.is_finite() and sim_fwd.length_squared() > 0.0001:
-				return {
-					"valid": true,
-					"origin": sim_orig,
-					"dir": sim_fwd.normalized(),
-					"source": "hand_tracking_sim"
-				}
-		return {"valid": false, "origin": Vector3.ZERO, "dir": Vector3(0.0, 0.0, -1.0)}
-
+func get_ui_pointer_ray(_hand: int, ctrl: XRController3D) -> Dictionary:
 	if ctrl != null and is_controller_connected(ctrl):
 		var c_orig := ctrl.global_position if ctrl.is_inside_tree() else ctrl.position
 		var c_fwd := (-ctrl.global_transform.basis.z) if ctrl.is_inside_tree() else (-ctrl.transform.basis.z)
@@ -512,19 +234,54 @@ func get_ui_pointer_ray(
 			}
 	return {"valid": false, "origin": Vector3.ZERO, "dir": Vector3(0.0, 0.0, -1.0)}
 
-func _init_procedural_audio() -> void:
+## D Kurd tone fields relative to the synthesized D4: A3 Bb3 C4 D4 E4 F4 G4 A4.
+const HANDPAN_NOTE_RATIOS: Array[float] = [0.7492, 0.7937, 0.8909, 1.0, 1.1225, 1.1892, 1.3348, 1.4983]
+## Fixed pitch multiplier per SFX key (keys sharing one stream at different notes).
+var _sfx_base_pitch: Dictionary = {}
+
+func _init_sfx() -> void:
 	_sfx_bank["wood_crack"] = _synth_wood_crack(0.22)
 	_sfx_bank["chime"] = _synth_wav(0.32, 523.25, 523.25, 8.0, 0.0, true)
 	_sfx_bank["gong"] = _synth_wav(0.45, 130.81, 128.0, 4.5, 0.15, true)
+	_sfx_bank["bell_ring"] = _synth_bell(1.9)
+	_sfx_bank["fan_snap"] = _synth_fan_snap(0.32)
+	# Orbit Flow handpan: one synthesized D4 tone, pitched per tone field (D Kurd scale).
+	var pan_tone := _synth_handpan(1.8)
+	for i in range(HANDPAN_NOTE_RATIOS.size()):
+		_sfx_bank["handpan_%d" % i] = pan_tone
+		_sfx_base_pitch["handpan_%d" % i] = HANDPAN_NOTE_RATIOS[i]
 	_sfx_bank["menu_click"] = _synth_wav(0.05, 880.0, 620.0, 35.0, 0.0)
 	_sfx_bank["miss"] = _synth_wav(0.12, 220.0, 150.0, 18.0, 0.0)
+	_load_sfx_samples()
 
 	for sfx_key in _sfx_bank.keys():
 		var player := AudioStreamPlayer.new()
+		player.name = "Sfx_%s" % sfx_key
 		player.stream = _sfx_bank[sfx_key]
 		player.max_polyphony = 4
 		add_child(player)
 		_sfx_players[sfx_key] = player
+
+func _load_sfx_samples() -> void:
+	for sfx_key in SFX_SAMPLE_PATHS.keys():
+		var path := String(SFX_SAMPLE_PATHS[sfx_key])
+		if not ResourceLoader.exists(path):
+			push_warning("[Platform] SFX sample missing, using procedural fallback: %s" % path)
+			continue
+		var stream := load(path) as AudioStream
+		if stream == null:
+			continue
+		if stream is AudioStreamOggVorbis:
+			(stream as AudioStreamOggVorbis).loop = false
+		_sfx_bank[sfx_key] = stream
+		_sfx_sample_keys[sfx_key] = true
+
+func has_sfx(sfx_type: String) -> bool:
+	return _sfx_players.has(sfx_type)
+
+## True when `sfx_type` plays a recorded sample from res://assets/audio/sfx/ (not the synth fallback).
+func is_sfx_sample(sfx_type: String) -> bool:
+	return _sfx_sample_keys.has(sfx_type)
 
 func _synth_wood_crack(duration_s: float) -> AudioStreamWAV:
 	var mix_rate := 22050
@@ -545,6 +302,101 @@ func _synth_wood_crack(duration_s: float) -> AudioStreamWAV:
 		var noise := rng.randf_range(-1.0, 1.0)
 		var sig := 0.45 * sin(phase_low) * env_body + 0.35 * noise * env_snap + 0.25 * sin(phase_hi) * env_splinter + 0.20 * noise * env_splinter
 		var pcm := int(clampf(sig * 0.55, -1.0, 1.0) * 32767.0)
+		data.encode_s16(i * 2, pcm)
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = mix_rate
+	wav.stereo = false
+	wav.data = data
+	return wav
+
+## Bronze bell strike: inharmonic bell partials (hum, prime, tierce, quint, nominal...) with
+## longer decay on the low partials plus a short metallic strike transient.
+func _synth_bell(duration_s: float) -> AudioStreamWAV:
+	var mix_rate := 22050
+	var sample_count := int(duration_s * float(mix_rate))
+	var data := PackedByteArray()
+	data.resize(sample_count * 2)
+	var base := 392.0
+	var ratios := [0.5, 1.0, 1.19, 1.5, 2.0, 2.52, 3.01, 4.07]
+	var amps := [0.30, 0.42, 0.26, 0.16, 0.30, 0.12, 0.09, 0.05]
+	var decays := [1.4, 2.0, 2.6, 3.2, 3.0, 4.5, 6.0, 8.0]
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 7741
+	for i in range(sample_count):
+		var t := float(i) / float(mix_rate)
+		var sig := 0.0
+		for k in range(ratios.size()):
+			sig += float(amps[k]) * exp(-float(decays[k]) * t) * sin(TAU * base * float(ratios[k]) * t)
+		sig += 0.18 * rng.randf_range(-1.0, 1.0) * exp(-60.0 * t)
+		var attack := clampf(t / 0.004, 0.0, 1.0)
+		var pcm := int(clampf(sig * 0.55 * attack, -1.0, 1.0) * 32767.0)
+		data.encode_s16(i * 2, pcm)
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = mix_rate
+	wav.stereo = false
+	wav.data = data
+	return wav
+
+## Folding fan snapping open (Wrist Twist lock): a quick papery rustle of pleats followed by
+## the bright click of the iron guard landing.
+func _synth_fan_snap(duration_s: float) -> AudioStreamWAV:
+	var mix_rate := 22050
+	var sample_count := int(duration_s * float(mix_rate))
+	var data := PackedByteArray()
+	data.resize(sample_count * 2)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 1811
+	var hp_prev := 0.0
+	var lp := 0.0
+	for i in range(sample_count):
+		var t := float(i) / float(mix_rate)
+		var n := rng.randf_range(-1.0, 1.0)
+		var hp := n - hp_prev * 0.6
+		hp_prev = n
+		# Rustle: 9 pleat ticks over 70 ms, each a tiny filtered-noise burst.
+		var rustle := 0.0
+		if t < 0.075:
+			var ph := fmod(t * 120.0, 1.0)
+			rustle = hp * exp(-ph * 9.0) * 0.55
+		# Click of the guard at 80 ms: bright tone + noise, fast decay.
+		var tc := t - 0.08
+		var click := 0.0
+		if tc >= 0.0:
+			lp = lerpf(lp, n, 0.35)
+			click = (0.55 * sin(TAU * 2350.0 * tc) + 0.35 * sin(TAU * 3900.0 * tc)) * exp(-55.0 * tc) + 0.5 * lp * exp(-35.0 * tc)
+			click += 0.25 * sin(TAU * 180.0 * tc) * exp(-28.0 * tc)
+		var pcm := int(clampf((rustle + click) * 0.55, -1.0, 1.0) * 32767.0)
+		data.encode_s16(i * 2, pcm)
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = mix_rate
+	wav.stereo = false
+	wav.data = data
+	return wav
+
+## Handpan tone (D4): fundamental + octave + compound fifth, the handpan's tuned partials,
+## with a soft palm-thump attack, a slight detuned shimmer and a long, gentle decay.
+func _synth_handpan(duration_s: float) -> AudioStreamWAV:
+	var mix_rate := 22050
+	var sample_count := int(duration_s * float(mix_rate))
+	var data := PackedByteArray()
+	data.resize(sample_count * 2)
+	var f := 293.66
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 2936
+	var thump := 0.0
+	for i in range(sample_count):
+		var t := float(i) / float(mix_rate)
+		var sig := 0.50 * exp(-1.7 * t) * sin(TAU * f * t)
+		sig += 0.12 * exp(-1.9 * t) * sin(TAU * f * 1.0035 * t)
+		sig += 0.26 * exp(-2.8 * t) * sin(TAU * f * 2.0 * t)
+		sig += 0.13 * exp(-4.2 * t) * sin(TAU * f * 3.0 * t)
+		thump = lerpf(thump, rng.randf_range(-1.0, 1.0), 0.08)
+		sig += 0.35 * thump * exp(-45.0 * t)
+		var attack := clampf(t / 0.007, 0.0, 1.0)
+		var pcm := int(clampf(sig * 0.6 * attack, -1.0, 1.0) * 32767.0)
 		data.encode_s16(i * 2, pcm)
 	var wav := AudioStreamWAV.new()
 	wav.format = AudioStreamWAV.FORMAT_16_BITS
@@ -583,8 +435,10 @@ func _synth_wav(duration_s: float, f_start: float, f_end: float, decay_rate: flo
 	wav.data = data
 	return wav
 
-func play_sfx(sfx_type: String, streak: int = 0) -> void:
-	last_audio_event = {"type": sfx_type, "streak": streak}
+## Plays `sfx_type`; `from_position_s` starts a recorded sample part-way in (e.g. the chi-orb
+## charge swell is offset so its peak lands exactly when the orb is full).
+func play_sfx(sfx_type: String, streak: int = 0, from_position_s: float = 0.0) -> void:
+	last_audio_event = {"type": sfx_type, "streak": streak, "from": from_position_s, "action": "play"}
 	if audio_volume <= 0.01:
 		return
 	if not _sfx_players.has(sfx_type):
@@ -592,11 +446,44 @@ func play_sfx(sfx_type: String, streak: int = 0) -> void:
 	var player := _sfx_players[sfx_type] as AudioStreamPlayer
 	if player == null:
 		return
+	_kill_sfx_tween(sfx_type)
 	var capped_streak := mini(maxi(0, streak), 12)
-	player.pitch_scale = 1.0 + float(capped_streak) * 0.025
+	if is_sfx_sample(sfx_type):
+		player.pitch_scale = 1.0 + float(capped_streak) * SFX_SAMPLE_STREAK_PITCH_STEP \
+			+ _sfx_rng.randf_range(-SFX_SAMPLE_PITCH_JITTER, SFX_SAMPLE_PITCH_JITTER)
+	else:
+		player.pitch_scale = (1.0 + float(capped_streak) * SFX_STREAK_PITCH_STEP) * float(_sfx_base_pitch.get(sfx_type, 1.0))
 	player.volume_db = linear_to_db(clampf(audio_volume, 0.05, 1.0))
 	if is_inside_tree():
-		player.play()
+		player.play(maxf(0.0, from_position_s))
+
+## Fades out and stops `sfx_type` (used for sustained sounds such as the chi-orb charge).
+func stop_sfx(sfx_type: String, fade_s: float = SFX_STOP_FADE_S) -> void:
+	if not _sfx_players.has(sfx_type):
+		return
+	last_audio_event = {"type": sfx_type, "streak": 0, "from": 0.0, "action": "stop"}
+	var player := _sfx_players[sfx_type] as AudioStreamPlayer
+	_kill_sfx_tween(sfx_type)
+	if not player.playing:
+		return
+	if fade_s <= 0.0 or not is_inside_tree() or not player.is_inside_tree():
+		player.stop()
+		return
+	var tw := create_tween()
+	tw.set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
+	tw.tween_property(player, "volume_db", MUSIC_FADE_FLOOR_DB, fade_s)
+	tw.tween_callback(player.stop)
+	_sfx_tweens[sfx_type] = tw
+
+func is_sfx_playing(sfx_type: String) -> bool:
+	return _sfx_players.has(sfx_type) and (_sfx_players[sfx_type] as AudioStreamPlayer).playing
+
+func _kill_sfx_tween(sfx_type: String) -> void:
+	if _sfx_tweens.has(sfx_type):
+		var tw := _sfx_tweens[sfx_type] as Tween
+		if tw != null and tw.is_valid():
+			tw.kill()
+		_sfx_tweens.erase(sfx_type)
 
 # ==============================================================================
 # Background Music (looped OGG tracks from res://assets/audio/, see ZenoMusic)
@@ -693,6 +580,12 @@ func _exit_tree() -> void:
 		player.stop()
 		player.stream = null
 	current_music_track = ""
+	for sfx_key in _sfx_players.keys():
+		_kill_sfx_tween(sfx_key)
+		var sfx_player := _sfx_players[sfx_key] as AudioStreamPlayer
+		sfx_player.stop()
+		if is_sfx_sample(sfx_key):
+			sfx_player.stream = null
 	# AudioServer frees stopped playbacks on its mix thread; give it one mix period
 	# before engine shutdown tears the server down, otherwise the OGG playback leaks.
 	if had_music:

@@ -296,121 +296,60 @@ func _build_main_panel(state: int, cal_ctrl: CalibrationController) -> void:
 	_live_progress = null
 	var box := main_panel.get_content_box()
 	var gf := _gf()
-	var input_mode := int(gf.settings.get("input_mode", ZenoEnums.InputMode.CONTROLLER))
 
 	match state:
-		ZenoEnums.AppState.WELCOME:
-			var cols := HBoxContainer.new()
-			cols.size_flags_vertical = Control.SIZE_EXPAND_FILL
-			cols.add_theme_constant_override("separation", 24)
-			box.add_child(cols)
-
-			# Left hero welcome card (Page 01)
-			var left_card := DojoPanel3D.make_card_panel(Color(0.10, 0.15, 0.12, 0.72), DojoPanel3D.COL_CARD_BORDER, 28, 28)
-			left_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			var lvb := VBoxContainer.new()
-			lvb.add_theme_constant_override("separation", 12)
-			left_card.add_child(lvb)
-			lvb.add_child(DojoPanel3D.make_pill_badge(ZenoI18n.pick("SEATED ACTIVE BREAK  •  OPENXR", "ISTIRAHAT AKTIF DUDUK  •  OPENXR")))
-			lvb.add_child(DojoPanel3D.make_label("ZENOFIT", 20, DojoPanel3D.COL_TEXT_MUTED))
-			lvb.add_child(DojoPanel3D.make_label(ZenoI18n.pick("Move freely.\nFeel centered.", "Gerak bebas.\nPikiran segar."), 42, DojoPanel3D.COL_TEXT_MAIN))
-			lvb.add_child(DojoPanel3D.make_label(ZenoI18n.pick(
-				"Comfortable seated movement and mindful active breaks, designed around your workspace.",
-				"Gerakan duduk yang nyaman dan istirahat aktif ringan, dirancang sesuai ruang kerjamu."
-			), 18, DojoPanel3D.COL_TEXT_MUTED))
-			var sp := Control.new()
-			sp.size_flags_vertical = Control.SIZE_EXPAND_FILL
-			lvb.add_child(sp)
-			lvb.add_child(DojoPanel3D.make_label(ZenoI18n.pick(
-				"Preventive wellness game • Not a medical device.",
-				"Game kebugaran aktif duduk • Bukan alat medis."
-			), 14, DojoPanel3D.COL_TEXT_MUTED))
-			cols.add_child(left_card)
-
-			# Right seated setup column
-			var right_col := VBoxContainer.new()
-			right_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			right_col.add_theme_constant_override("separation", 10)
-			right_col.add_child(DojoPanel3D.make_section_eyebrow(ZenoI18n.pick("SEATED SETUP", "PENGATURAN DUDUK")))
-			right_col.add_child(DojoPanel3D.make_label(ZenoI18n.pick("Seated Comfort Check", "Cek Posisi Duduk"), 28, DojoPanel3D.COL_TEXT_MAIN))
-			right_col.add_child(DojoPanel3D.make_metric_tile(
-				ZenoI18n.pick("SEATED HEIGHT", "TINGGI DUDUK"),
-				"%.2f m" % gf.seated_height_m,
-				ZenoI18n.pick("Ready & centered", "Siap & seimbang")
-			))
-
-			var mode_txt := ZenoI18n.pick(
-				"Input Mode: %s (Locked Per Session)   •   Switch",
-				"Mode Input: %s (Terkunci Per Sesi)   •   Ganti"
-			) % ZenoEnums.get_input_mode_name(input_mode)
-			right_col.add_child(_btn_secondary(mode_txt, func():
-				var next_m := ZenoEnums.InputMode.HAND_TRACKING if input_mode == ZenoEnums.InputMode.CONTROLLER else ZenoEnums.InputMode.CONTROLLER
-				gf.set_input_mode(next_m)
-				_rebuild_all_panels()
-			, false, 16, 46.0))
-
-			right_col.add_child(_build_language_switcher_row(gf))
-
-			var setup_row := HBoxContainer.new()
-			setup_row.add_theme_constant_override("separation", 10)
-			setup_row.add_child(_btn_secondary(ZenoI18n.pick("Calibrate Reach", "Kalibrasi Jangkauan"), func(): gf.open_calibration(ZenoEnums.AppState.WELCOME), false, 16, 46.0))
-			setup_row.add_child(_btn_secondary(ZenoI18n.pick("Recenter View", "Pusatkan Ulang"), func(): request_recenter_view.emit(), false, 16, 46.0))
-			right_col.add_child(setup_row)
-
-			var rsp := Control.new()
-			rsp.size_flags_vertical = Control.SIZE_EXPAND_FILL
-			right_col.add_child(rsp)
-			right_col.add_child(_btn_primary(ZenoI18n.pick("Continue to Dojo  >", "Masuk ke Dojo  >"), func(): gf.continue_to_main_menu(), 22, 58.0))
-			cols.add_child(right_col)
-
 		ZenoEnums.AppState.MAIN_MENU:
+			# Single start screen: no separate welcome page. Setup (calibrate, recenter, language) lives here.
 			var cols := HBoxContainer.new()
 			cols.size_flags_vertical = Control.SIZE_EXPAND_FILL
 			cols.add_theme_constant_override("separation", 24)
 			box.add_child(cols)
 
-			# Left greeting & weekly flow column (Page 02)
 			var left_col := VBoxContainer.new()
 			left_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			left_col.add_theme_constant_override("separation", 12)
-			left_col.add_child(DojoPanel3D.make_pill_badge(
-				ZenoI18n.pick("DOJO READY  •  %s", "DOJO SIAP  •  %s") % ZenoEnums.get_input_mode_name(input_mode).to_upper()
-			))
-			left_col.add_child(DojoPanel3D.make_label(ZenoI18n.pick("Take a breather.", "Rehat sejenak."), 40, DojoPanel3D.COL_TEXT_MAIN))
+			left_col.add_child(DojoPanel3D.make_label("ZenoFit", 20, DojoPanel3D.COL_ACCENT_TEAL))
+			left_col.add_child(DojoPanel3D.make_label(ZenoI18n.pick("Time to move a little.", "Saatnya gerak sebentar."), 38, DojoPanel3D.COL_TEXT_MAIN))
 			left_col.add_child(DojoPanel3D.make_label(ZenoI18n.pick(
-				"Find your balance. Move at your pace without leaving your chair.",
-				"Temukan ritmemu. Bergerak sesuai tempo tanpa beranjak dari kursi."
+				"Stay seated. Upper body only. A few minutes is enough.",
+				"Tetap duduk. Cukup tubuh bagian atas. Beberapa menit saja."
 			), 18, DojoPanel3D.COL_TEXT_MUTED))
 
 			var stats := _save().get_weekly_stats()
-			var flow_tile := DojoPanel3D.make_metric_tile(
-				ZenoI18n.pick("RECENT FLOW", "AKTIVITAS TERBARU"),
-				ZenoI18n.pick("%d sessions", "%d sesi") % int(stats["sessions_count"]),
-				ZenoI18n.pick("Best Score: %d  •  Rank %s", "Skor Terbaik: %d  •  Peringkat %s") % [int(stats["best_score"]), String(stats["best_rank"])]
-			)
-			left_col.add_child(flow_tile)
+			if int(stats["sessions_count"]) > 0:
+				var stats_txt := ZenoI18n.pick("%d sessions played", "%d sesi dimainkan") % int(stats["sessions_count"])
+				if int(stats["best_score"]) > 0:
+					stats_txt += ZenoI18n.pick("  •  Best %d (%s)", "  •  Terbaik %d (%s)") % [int(stats["best_score"]), String(stats["best_rank"])]
+				left_col.add_child(DojoPanel3D.make_label(stats_txt, 16, DojoPanel3D.COL_TEXT_MUTED))
 
 			var sp_l := Control.new()
 			sp_l.size_flags_vertical = Control.SIZE_EXPAND_FILL
 			left_col.add_child(sp_l)
 
-			var util_row := HBoxContainer.new()
-			util_row.add_theme_constant_override("separation", 10)
-			util_row.add_child(_btn_secondary(ZenoI18n.pick("Credits", "Kredit"), func(): gf.open_credits(), false, 15, 40.0))
-			util_row.add_child(_btn_secondary(ZenoI18n.pick("Recenter", "Pusatkan"), func(): request_recenter_view.emit(), false, 15, 40.0))
+			if not gf.has_valid_calibration:
+				left_col.add_child(DojoPanel3D.make_label(ZenoI18n.pick(
+					"First time? Calibrate so targets fit your arms and desk.",
+					"Pertama kali? Kalibrasi dulu supaya target pas dengan lengan dan mejamu."
+				), 15, DojoPanel3D.COL_ACCENT_TEAL))
+			var setup_row := HBoxContainer.new()
+			setup_row.add_theme_constant_override("separation", 10)
+			setup_row.add_child(_btn_secondary(ZenoI18n.pick("Calibrate Reach", "Kalibrasi Jangkauan"), func(): gf.open_calibration(ZenoEnums.AppState.MAIN_MENU), not gf.has_valid_calibration, 16, 44.0))
+			setup_row.add_child(_btn_secondary(ZenoI18n.pick("Recenter", "Pusatkan"), func(): request_recenter_view.emit(), false, 16, 44.0))
+			for b in setup_row.get_children():
+				(b as Control).size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			left_col.add_child(setup_row)
+			var util_row := _build_language_switcher_row(gf)
+			util_row.add_child(_btn_secondary(ZenoI18n.pick("Credits", "Kredit"), func(): gf.open_credits(), false, 16, 44.0))
 			left_col.add_child(util_row)
 			cols.add_child(left_col)
 
-			# Right action cards (Page 02)
 			var right_col := VBoxContainer.new()
 			right_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			right_col.add_theme_constant_override("separation", 12)
-
-			var hero_btn := _btn_primary(ZenoI18n.pick(
-				"Start Quick Break  •  Mixed Flow\nBalanced upper-body mix (Standard or Endless)",
-				"Mulai Quick Break  •  Campuran\n5 ronde seimbang atau Endless tanpa skor"
-			), func(): gf.open_mode_select_for_quick_break(), 21, 96.0)
-			right_col.add_child(hero_btn)
+			right_col.add_child(_btn_primary(ZenoI18n.pick(
+				"Start Quick Break\n5 mixed rounds or Endless",
+				"Mulai Quick Break\n5 ronde campuran atau Endless"
+			), func(): gf.open_mode_select_for_quick_break(), 22, 96.0))
 
 			var grid := GridContainer.new()
 			grid.columns = 2
@@ -418,21 +357,12 @@ func _build_main_panel(state: int, cal_ctrl: CalibrationController) -> void:
 			grid.add_theme_constant_override("h_separation", 12)
 			grid.add_theme_constant_override("v_separation", 12)
 			var lib_btn := _btn_secondary(ZenoI18n.pick(
-				"Exercise Library\n%d seated movements",
-				"Daftar Latihan\n%d gerakan duduk"
+				"Exercise Library\n%d exercises",
+				"Daftar Latihan\n%d latihan"
 			) % SessionDraw.get_all_exercises().size(), func(): gf.open_exercise_select(ZenoEnums.ExerciseCategory.ALL), false, 18, 92.0)
-			var tut_btn := _btn_secondary(ZenoI18n.pick(
-				"Tutorial\nLearn the controls",
-				"Panduan\nPelajari kontrol"
-			), func(): gf.open_tutorial(), false, 18, 92.0)
-			var set_btn := _btn_secondary(ZenoI18n.pick(
-				"Settings\nComfort, language & HUD",
-				"Pengaturan\nKenyamanan & bahasa"
-			), func(): gf.open_settings(ZenoEnums.AppState.MAIN_MENU), false, 18, 92.0)
-			var ext_btn := _btn_destructive(ZenoI18n.pick(
-				"Exit Experience\nLeave session",
-				"Keluar\nAkhiri sesi"
-			), func(): gf.request_exit_confirm(), 18, 92.0)
+			var tut_btn := _btn_secondary(ZenoI18n.pick("Tutorial", "Panduan"), func(): gf.open_tutorial(), false, 18, 92.0)
+			var set_btn := _btn_secondary(ZenoI18n.pick("Settings", "Pengaturan"), func(): gf.open_settings(ZenoEnums.AppState.MAIN_MENU), false, 18, 92.0)
+			var ext_btn := _btn_destructive(ZenoI18n.pick("Exit", "Keluar"), func(): gf.request_exit_confirm(), 18, 92.0)
 			for b in [lib_btn, tut_btn, set_btn, ext_btn]:
 				b.size_flags_vertical = Control.SIZE_EXPAND_FILL
 				grid.add_child(b)
@@ -523,7 +453,7 @@ func _build_main_panel(state: int, cal_ctrl: CalibrationController) -> void:
 			meta_row.add_child(DojoPanel3D.make_metric_tile(
 				ZenoI18n.pick("GOAL", "TARGET"),
 				ZenoEnums.get_round_goal_label(ex, false),
-				ZenoI18n.pick("%s  •  Standard / Endless", "%s  •  Standar / Endless") % ZenoEnums.get_input_mode_name(input_mode)
+				ZenoI18n.pick("%s  •  Standard / Endless", "%s  •  Standar / Endless") % ZenoEnums.get_input_label()
 			))
 			meta_row.add_child(DojoPanel3D.make_metric_tile(
 				ZenoI18n.pick("COMFORT", "KENYAMANAN"),
@@ -692,8 +622,7 @@ func _build_main_panel(state: int, cal_ctrl: CalibrationController) -> void:
 			_live_timer_lbl.custom_minimum_size = Vector2(115.0, 0.0)
 			top_row.add_child(_live_timer_lbl)
 
-			# Rays are off mid-round, so hand-tracking players see the T gesture instead of a dead button.
-			var pause_txt := ZenoI18n.pick("Pause: make a T", "Jeda: tangan T") if gf.active_input_mode == ZenoEnums.InputMode.HAND_TRACKING else ZenoI18n.pick("Pause: A/B", "Jeda: A/B")
+			var pause_txt := ZenoI18n.pick("Pause: A/B", "Jeda: A/B")
 			var pause_btn := _btn_secondary(pause_txt, func(): gf.pause_session(ZenoEnums.PauseReason.MANUAL), false, 16, 44.0)
 			pause_btn.size_flags_horizontal = Control.SIZE_SHRINK_END
 			pause_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -714,9 +643,9 @@ func _build_main_panel(state: int, cal_ctrl: CalibrationController) -> void:
 			_live_title_lbl = DojoPanel3D.make_label(ZenoI18n.pick("Take your time.", "Santai saja."), 36, DojoPanel3D.COL_TEXT_MAIN, HORIZONTAL_ALIGNMENT_CENTER)
 			box.add_child(_live_title_lbl)
 
-			var sub_msg := ZenoI18n.get_pause_message(gf.current_pause_reason, gf.active_input_mode) if gf.current_pause_reason != ZenoEnums.PauseReason.NONE else gf.pause_message
+			var sub_msg := ZenoI18n.get_pause_message(gf.current_pause_reason) if gf.current_pause_reason != ZenoEnums.PauseReason.NONE else gf.pause_message
 			if sub_msg.is_empty():
-				sub_msg = ZenoI18n.get_pause_message(ZenoEnums.PauseReason.MANUAL, gf.active_input_mode)
+				sub_msg = ZenoI18n.get_pause_message(ZenoEnums.PauseReason.MANUAL)
 			_live_sub_lbl = DojoPanel3D.make_label(sub_msg, 17, DojoPanel3D.COL_TEXT_MUTED, HORIZONTAL_ALIGNMENT_CENTER)
 			box.add_child(_live_sub_lbl)
 
@@ -735,8 +664,8 @@ func _build_main_panel(state: int, cal_ctrl: CalibrationController) -> void:
 			metrics.add_child(DojoPanel3D.make_metric_tile(ZenoI18n.pick("EXERCISE", "LATIHAN"), ZenoEnums.get_exercise_title(ex), round_sub))
 			if endless_paused:
 				var rep_sub := (
-					ZenoI18n.pick("%d reps  •  %s", "%d rep  •  %s") % [_round_mechanic.reps_done, ZenoEnums.get_input_mode_name(gf.active_input_mode)]
-				) if (_round_mechanic != null and _round_mechanic.reps_done > 0) else ZenoEnums.get_input_mode_name(gf.active_input_mode)
+					ZenoI18n.pick("%d reps  •  %s", "%d rep  •  %s") % [_round_mechanic.reps_done, ZenoEnums.get_input_label()]
+				) if (_round_mechanic != null and _round_mechanic.reps_done > 0) else ZenoEnums.get_input_label()
 				metrics.add_child(DojoPanel3D.make_metric_tile(ZenoI18n.pick("TIME ACTIVE", "DURASI AKTIF"), _format_mm_ss(gf.session_elapsed_s), rep_sub))
 				metrics.add_child(DojoPanel3D.make_metric_tile(
 					ZenoI18n.pick("SCORE", "SKOR"),
@@ -746,9 +675,9 @@ func _build_main_panel(state: int, cal_ctrl: CalibrationController) -> void:
 			else:
 				if _round_mechanic != null and _round_mechanic.is_rep_based():
 					var rp := _round_mechanic.get_rep_progress()
-					metrics.add_child(DojoPanel3D.make_metric_tile(ZenoI18n.pick("REPS DONE", "REPETISI"), "%d / %d" % [rp.x, rp.y], ZenoEnums.get_input_mode_name(gf.active_input_mode)))
+					metrics.add_child(DojoPanel3D.make_metric_tile(ZenoI18n.pick("REPS DONE", "REPETISI"), "%d / %d" % [rp.x, rp.y], ZenoEnums.get_input_label()))
 				else:
-					metrics.add_child(DojoPanel3D.make_metric_tile(ZenoI18n.pick("TIME LEFT", "SISA WAKTU"), _format_mm_ss(gf.round_timer_s), ZenoEnums.get_input_mode_name(gf.active_input_mode)))
+					metrics.add_child(DojoPanel3D.make_metric_tile(ZenoI18n.pick("TIME LEFT", "SISA WAKTU"), _format_mm_ss(gf.round_timer_s), ZenoEnums.get_input_label()))
 				metrics.add_child(DojoPanel3D.make_metric_tile(
 					ZenoI18n.pick("CURRENT SCORE", "SKOR SAAT INI"),
 					"%d" % gf.round_tracker.combo_total_score,
@@ -759,7 +688,7 @@ func _build_main_panel(state: int, cal_ctrl: CalibrationController) -> void:
 			var resume_h := 52.0 if endless_paused else 60.0
 			var grid_h := 46.0 if endless_paused else 50.0
 			if gf.current_pause_reason == ZenoEnums.PauseReason.INPUT_LOST:
-				box.add_child(_btn_primary(ZenoI18n.pick("Switch Input Mode & Resume", "Ganti Mode Input & Lanjut"), func(): gf.switch_input_mode_and_resume(), 20 if endless_paused else 21, resume_h))
+				box.add_child(_btn_primary(ZenoI18n.pick("Controllers Back — Resume", "Kontroler Tersambung — Lanjut"), func(): gf.request_resume_with_countdown(), 20 if endless_paused else 21, resume_h))
 			else:
 				box.add_child(_btn_primary(ZenoI18n.pick("Resume Workout", "Lanjutkan Latihan"), func(): gf.request_resume_with_countdown(), 20 if endless_paused else 21, resume_h))
 
@@ -804,7 +733,7 @@ func _build_main_panel(state: int, cal_ctrl: CalibrationController) -> void:
 				metrics_endless.add_child(DojoPanel3D.make_metric_tile(
 					ZenoI18n.pick("SESSION TIME", "DURASI SESI"),
 					_format_mm_ss(gf.session_elapsed_s),
-					ZenoI18n.pick("%s Mode", "Mode %s") % ZenoEnums.get_input_mode_name(gf.active_input_mode)
+					ZenoI18n.pick("%s Mode", "Mode %s") % ZenoEnums.get_input_label()
 				))
 				metrics_endless.add_child(DojoPanel3D.make_metric_tile(
 					ZenoI18n.pick("WORKOUT MODE", "MODE LATIHAN"),
@@ -831,7 +760,7 @@ func _build_main_panel(state: int, cal_ctrl: CalibrationController) -> void:
 				metrics.add_child(DojoPanel3D.make_metric_tile(
 					ZenoI18n.pick("SESSION TIME", "DURASI SESI"),
 					_format_mm_ss(gf.session_elapsed_s),
-					ZenoI18n.pick("%s Mode", "Mode %s") % ZenoEnums.get_input_mode_name(gf.active_input_mode)
+					ZenoI18n.pick("%s Mode", "Mode %s") % ZenoEnums.get_input_label()
 				))
 				metrics.add_child(DojoPanel3D.make_metric_tile(
 					ZenoI18n.pick("ACCURACY & RANK", "AKURASI & PERINGKAT"),
@@ -914,16 +843,16 @@ func _build_main_panel(state: int, cal_ctrl: CalibrationController) -> void:
 			]
 			var tut_bodies := [
 				ZenoI18n.pick(
-					"Aim your controller ray (or hand pinch) at any panel button and press trigger to confirm. During active workouts, rays turn off automatically so every hit requires real movement.",
-					"Arahkan sinar kontroler (atau cubit tangan) ke tombol panel lalu tekan pelatuk untuk memilih. Saat latihan berjalan, sinar otomatis padam agar gerak tetap aktif."
+					"Aim your controller ray at any panel button and press trigger to confirm. During active workouts, rays turn off automatically so every hit requires real movement.",
+					"Arahkan sinar kontroler ke tombol panel lalu tekan pelatuk untuk memilih. Saat latihan berjalan, sinar otomatis padam agar gerak tetap aktif."
 				),
 				ZenoI18n.pick(
 					"Targets always stay inside your calibrated reach envelope (<= 85%). Keep your shoulders relaxed and break boards or trace rings smoothly at your own pace.",
 					"Target selalu berada di dalam batas jangkauan kalibrasimu (<= 85%). Rilekskan bahu dan ikuti target dengan ritme nyamanmu."
 				),
 				ZenoI18n.pick(
-					"Controllers: press A, B, X or Y (or the menu button) anytime. Hand tracking: make a quick time-out T (fingertips of one hand under the other palm) for half a second. Resting both hands in your lap for 2 seconds also pauses.",
-					"Kontroler: tekan A, B, X, atau Y (atau tombol menu) kapan saja. Hand tracking: buat huruf T time-out (ujung jari satu tangan di bawah telapak tangan lain) setengah detik. Menaruh kedua tangan di pangkuan 2 detik juga menjeda."
+					"Press A, B, X or Y (or the menu button) on either controller anytime. Resting both hands in your lap for 2 seconds also pauses.",
+					"Tekan A, B, X, atau Y (atau tombol menu) di kontroler mana saja kapan saja. Menaruh kedua tangan di pangkuan 2 detik juga menjeda."
 				)
 			]
 			var card := DojoPanel3D.make_card_panel(DojoPanel3D.COL_CARD_BG, DojoPanel3D.COL_CARD_BORDER, 26, 24)
@@ -958,36 +887,7 @@ func _build_main_panel(state: int, cal_ctrl: CalibrationController) -> void:
 				ZenoI18n.pick("ZenoFit Seated Active-Break XR Application", "Aplikasi XR Istirahat Aktif Duduk ZenoFit"),
 				true, func(): gf.return_to_main_menu()
 			))
-			var c1 := DojoPanel3D.make_card_panel(DojoPanel3D.COL_CARD_BG, DojoPanel3D.COL_CARD_BORDER, 20, 16)
-			var c1_vb := VBoxContainer.new()
-			c1_vb.add_theme_constant_override("separation", 8)
-			c1.add_child(c1_vb)
-			c1_vb.add_child(DojoPanel3D.make_label(ZenoI18n.pick(
-				"Team ZenoFit — Group 4 (Lebah Ganteng)\nInstitut Teknologi Sepuluh Nopember (ITS)",
-				"Tim ZenoFit — Kelompok 4 (Lebah Ganteng)\nInstitut Teknologi Sepuluh Nopember (ITS)"
-			), 20, DojoPanel3D.COL_TEXT_MAIN))
-			c1_vb.add_child(DojoPanel3D.make_label(ZenoI18n.pick(
-				"Room Environment: \"Japanese Traditional Room\" by jrevel (CC BY 4.0 / Sketchfab)",
-				"Lingkungan Ruangan: \"Japanese Traditional Room\" oleh jrevel (CC BY 4.0 / Sketchfab)"
-			), 16, DojoPanel3D.COL_TEXT_MUTED))
-			c1_vb.add_child(DojoPanel3D.make_label(ZenoI18n.pick(
-				"Player Hands: \"Rigged Low Poly Hand\" by Stickman (CC BY 4.0 / Sketchfab)",
-				"Tangan Pemain: \"Rigged Low Poly Hand\" oleh Stickman (CC BY 4.0 / Sketchfab)"
-			), 16, DojoPanel3D.COL_TEXT_MUTED))
-			c1_vb.add_child(DojoPanel3D.make_label(ZenoI18n.pick(
-				"Chi Orb: \"orb of Chi\" by themighty808 (CC BY 4.0 / Sketchfab)",
-				"Orb Chi: \"orb of Chi\" oleh themighty808 (CC BY 4.0 / Sketchfab)"
-			), 16, DojoPanel3D.COL_TEXT_MUTED))
-			c1_vb.add_child(DojoPanel3D.make_label(ZenoI18n.pick(
-				"3D Assets: Zeno Mascot & Karate Board (Claude Sonnet 5.5)",
-				"Aset 3D: Maskot Zeno & Papan Karate (Claude Sonnet 5.5)"
-			), 16, DojoPanel3D.COL_TEXT_MUTED))
-			c1_vb.add_child(DojoPanel3D.make_label(ZenoI18n.pick(
-				"Disclaimer: Preventive seated active-break game for desk workers. Not a medical device.",
-				"Catatan: Game istirahat aktif duduk untuk pekerja layar & gamer. Bukan alat medis."
-			), 15, DojoPanel3D.COL_ACCENT_TEAL))
-			c1.size_flags_vertical = Control.SIZE_EXPAND_FILL
-			box.add_child(c1)
+			box.add_child(_build_credits_body())
 
 		ZenoEnums.AppState.EXIT_CONFIRM:
 			var exit_badge := CenterContainer.new()
@@ -1068,18 +968,17 @@ func _populate_settings_tab(dvb: VBoxContainer) -> void:
 			, 16, 42.0))
 
 		1: # Input & Haptics
-			var in_mode := int(gf.settings.get("input_mode", ZenoEnums.InputMode.CONTROLLER))
 			var hap_on := bool(gf.settings.get("haptics_enabled", true))
 			dvb.add_child(DojoPanel3D.make_label(ZenoI18n.pick("Input & Haptics", "Input & Getar"), 24, DojoPanel3D.COL_TEXT_MAIN))
 			dvb.add_child(DojoPanel3D.make_label(ZenoI18n.pick(
-				"Your chosen input mode locks during active sessions so tracking stays consistent.",
-				"Mode input terkunci selama sesi aktif agar pelacakan tetap konsisten."
+				"ZenoFit is played with both controllers held in your hands. Hand tracking is not used.",
+				"ZenoFit dimainkan dengan kedua kontroler digenggam. Pelacakan tangan tidak dipakai."
 			), 15, DojoPanel3D.COL_TEXT_MUTED))
-			dvb.add_child(_btn_secondary(ZenoI18n.pick("Input Source: %s", "Sumber Input: %s") % ZenoEnums.get_input_mode_name(in_mode), func():
-				var next_m := ZenoEnums.InputMode.HAND_TRACKING if in_mode == ZenoEnums.InputMode.CONTROLLER else ZenoEnums.InputMode.CONTROLLER
-				gf.set_input_mode(next_m)
-				_rebuild_all_panels()
-			, true, 18, 52.0))
+			dvb.add_child(DojoPanel3D.make_metric_tile(
+				ZenoI18n.pick("INPUT SOURCE", "SUMBER INPUT"),
+				ZenoEnums.get_input_label(),
+				ZenoI18n.pick("Trigger = select  •  A/B = pause", "Trigger = pilih  •  A/B = jeda")
+			))
 			var hap_state := ZenoI18n.pick("ON", "AKTIF") if hap_on else ZenoI18n.pick("OFF", "NONAKTIF")
 			dvb.add_child(_btn_secondary(ZenoI18n.pick("Controller Haptics: %s", "Getaran Kontroler: %s") % hap_state, func():
 				gf.settings["haptics_enabled"] = not hap_on
@@ -1387,3 +1286,44 @@ func update_ui_display(
 static func _format_mm_ss(seconds_val: float) -> String:
 	var s := maxi(0, int(ceil(seconds_val)))
 	return "%02d:%02d" % [int(s / 60), s % 60]
+
+## Credits screen body: two cards built from ZenoCredits (left: team + 3D models, right: audio,
+## engine/tools and the disclaimer).
+func _build_credits_body() -> Control:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 14)
+	row.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	var left := _credits_card(row)
+	var right := _credits_card(row)
+
+	left.add_child(DojoPanel3D.make_label(ZenoI18n.pick(ZenoCredits.TEAM_NAME[0], ZenoCredits.TEAM_NAME[1]) + "\n" + ZenoCredits.INSTITUTION, 19, DojoPanel3D.COL_TEXT_MAIN))
+	left.add_child(DojoPanel3D.make_label(ZenoI18n.pick(ZenoCredits.COURSE[0], ZenoCredits.COURSE[1]), 14, DojoPanel3D.COL_TEXT_MUTED))
+	var members := PackedStringArray()
+	for m in ZenoCredits.TEAM_MEMBERS:
+		members.append("%s — %s" % [m[0], ZenoI18n.pick(m[1][0], m[1][1])])
+	left.add_child(DojoPanel3D.make_label("\n".join(members), 15, DojoPanel3D.COL_TEXT_MAIN))
+	_credits_section(left, ZenoI18n.pick("3D MODELS", "MODEL 3D"), ZenoCredits.MODELS)
+
+	_credits_section(right, ZenoI18n.pick("AUDIO", "AUDIO"), ZenoCredits.AUDIO)
+	right.add_child(DojoPanel3D.make_label(ZenoI18n.pick("ENGINE & TOOLS", "ENGINE & ALAT"), 15, DojoPanel3D.COL_ACCENT_TEAL))
+	var tools := PackedStringArray()
+	for t in ZenoCredits.TOOLS:
+		tools.append(ZenoI18n.pick(t[0], t[1]))
+	right.add_child(DojoPanel3D.make_label("\n".join(tools), 14, DojoPanel3D.COL_TEXT_MUTED))
+	right.add_child(DojoPanel3D.make_label(ZenoI18n.pick(ZenoCredits.DISCLAIMER[0], ZenoCredits.DISCLAIMER[1]), 15, DojoPanel3D.COL_ACCENT_TEAL))
+	return row
+
+func _credits_card(parent: Control) -> VBoxContainer:
+	var card := DojoPanel3D.make_card_panel(DojoPanel3D.COL_CARD_BG, DojoPanel3D.COL_CARD_BORDER, 16, 12)
+	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	card.size_flags_stretch_ratio = 1.0
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 6)
+	card.add_child(vb)
+	parent.add_child(card)
+	return vb
+
+func _credits_section(vb: VBoxContainer, heading: String, entries: Array) -> void:
+	vb.add_child(DojoPanel3D.make_label(heading, 15, DojoPanel3D.COL_ACCENT_TEAL))
+	for e in entries:
+		vb.add_child(DojoPanel3D.make_label(ZenoCredits.entry_line(e), 14, DojoPanel3D.COL_TEXT_MUTED))

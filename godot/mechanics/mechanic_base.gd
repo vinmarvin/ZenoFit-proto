@@ -156,17 +156,28 @@ func is_winding_down() -> bool:
 func has_pending_interaction() -> bool:
 	return false
 
-func requires_hand_tracking() -> bool:
+## True when the exercise is driven by the held controllers (false = gaze-only, e.g. Horizon Gaze).
+func requires_hands() -> bool:
 	return true
 
 func uses_hand_strike() -> bool:
 	return false
 
 ## Hand pose the mechanic wants the ZenoHandVisual hands to show right now.
-## HAND_POSE_NONE = follow controller/hand-tracking finger curls.
+## HAND_POSE_NONE = follow the controller trigger/grip finger curls.
 const HAND_POSE_NONE: int = 0
 const HAND_POSE_FIST: int = 1
 const HAND_POSE_CUP: int = 2
+## Fingers wrap a held handle (ZenoHandVisual.GRIP_CURLS): swords, tessen fans, bell-rope grips.
+const HAND_POSE_GRIP: int = 3
+
+## World grip transform per hand ([left, right], ZenoHandVisual.get_grip_world()), set by Main every
+## frame before update_mechanic(); null when unknown (headless tests). Held props snap to it so
+## the handle sits inside the fist and leaves it on the thumb side.
+var hand_grip_world: Array = [null, null]
+
+func get_hand_grip_world(hand: int) -> Variant:
+	return hand_grip_world[0 if hand == ZenoEnums.Hand.LEFT else 1]
 
 func get_hand_pose_override() -> int:
 	return HAND_POSE_FIST if uses_hand_strike() else HAND_POSE_NONE
@@ -195,6 +206,21 @@ func get_target_distance_offset_m() -> float:
 
 func apply_target_distance_offset(new_offset_m: float) -> void:
 	target_distance_offset_m = clampf(new_offset_m, -0.10, 0.25)
+
+## Chest-local SpecSpace positions of the targets currently placed, for ReachDiagnostics (logcat only).
+## Default: every visible top-level prop under arena_root except tension guides.
+func get_reach_debug_points() -> Array[Vector3]:
+	var out: Array[Vector3] = []
+	if arena_root == null or body_frame == null:
+		return out
+	for child in arena_root.get_children():
+		var n := child as Node3D
+		if n == null or not n.visible or not n.is_inside_tree() or String(n.name).begins_with("MechanicalTensionGuide"):
+			continue
+		var p := body_frame.from_godot_world(n.global_position)
+		if p.length() <= 1.5 and p.y >= -0.70:
+			out.append(p)
+	return out
 
 func _get_autoload(autoload_name: String) -> Node:
 	if arena_root != null and arena_root.is_inside_tree():
@@ -272,6 +298,22 @@ func _play_haptic(method_name: String, hand: int) -> void:
 	if plat != null and plat.has_method(method_name):
 		plat.call(method_name, hand)
 
+## Routes gameplay SFX through Platform (no-op in headless tests without the autoload).
+func _play_sfx(sfx_type: String, streak: int = 0, from_position_s: float = 0.0) -> void:
+	var plat := _plat()
+	if plat != null and plat.has_method("play_sfx"):
+		plat.play_sfx(sfx_type, streak, from_position_s)
+
+## Called by Main whenever ROUND_PLAY is left (pause, outro, menu) so sustained sounds such as
+## the chi-orb charge never keep ringing over a frozen arena. Override in mechanics that loop audio.
+func stop_sustained_audio() -> void:
+	pass
+
+func _stop_sfx(sfx_type: String, fade_s: float = 0.12) -> void:
+	var plat := _plat()
+	if plat != null and plat.has_method("stop_sfx"):
+		plat.stop_sfx(sfx_type, fade_s)
+
 func _emit_safety_cue(msg: String) -> void:
 	var eb := _eb()
 	if eb != null:
@@ -304,10 +346,8 @@ func _retire_node(node_ref) -> void:
 			node.get_parent().remove_child(node)
 		node.free()
 
+## Controller-only input: hit radii are used as authored (no hand-tracking jitter padding).
 func get_effective_hit_radius(base_radius_m: float) -> float:
-	var gf := _gf()
-	if gf != null and int(gf.get("active_input_mode")) == ZenoEnums.InputMode.HAND_TRACKING:
-		return base_radius_m + 0.025
 	return base_radius_m
 
 func pick_hand_for_spawn(index: int) -> int:

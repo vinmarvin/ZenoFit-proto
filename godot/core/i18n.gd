@@ -48,7 +48,7 @@ static func get_hand_mode_name(mode: int) -> String:
 		_:
 			return pick("Both Hands", "Kedua Tangan")
 
-static func get_pause_message(reason: int, active_input_mode: int = ZenoEnums.InputMode.CONTROLLER) -> String:
+static func get_pause_message(reason: int) -> String:
 	match reason:
 		ZenoEnums.PauseReason.AUTO_PAUSE_LAP:
 			return pick(
@@ -57,9 +57,9 @@ static func get_pause_message(reason: int, active_input_mode: int = ZenoEnums.In
 			)
 		ZenoEnums.PauseReason.INPUT_LOST:
 			return pick(
-				"%s tracking was lost. Reconnect or switch input mode.",
-				"Pelacakan %s terputus. Sambungkan lagi atau ganti mode input."
-			) % ZenoEnums.get_input_mode_name(active_input_mode)
+				"Controller tracking was lost. Wake or reconnect both controllers to continue.",
+				"Pelacakan kontroler terputus. Nyalakan atau sambungkan lagi kedua kontroler untuk lanjut."
+			)
 		ZenoEnums.PauseReason.LEAN_WARNING:
 			return pick(
 				"Please return to a centered, upright seated posture.",
@@ -81,11 +81,6 @@ static func get_pause_message(reason: int, active_input_mode: int = ZenoEnums.In
 				"Tampilan dipusatkan ulang. Pastikan posisi duduk nyaman lalu lanjutkan."
 			)
 		_:
-			if active_input_mode == ZenoEnums.InputMode.HAND_TRACKING:
-				return pick(
-					"Your progress is saved. Point at Resume Workout and pinch when you're ready.",
-					"Progresmu tersimpan. Arahkan ke Lanjutkan Latihan lalu cubit saat kamu siap."
-				)
 			return pick(
 				"Your progress is saved. Resume when you're ready.",
 				"Progresmu tersimpan. Lanjutkan saat kamu siap."

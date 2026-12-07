@@ -4,10 +4,9 @@ extends Node3D
 ## Rigged textured hand (res://assets/Hand_textured.glb — "Rigged Low Poly Hand" by Stickman,
 ## Sketchfab, CC BY 4.0) that replaces the old debug hand spheres.
 ## The model is a RIGHT hand; the left hand is mirrored on X. The rig is re-framed at runtime
-## into the OpenXR palm-joint convention (palm centre at origin, fingers -Z, back of hand +Y,
-## right thumb -X) so hand tracking can drive it directly with the palm pose, while controllers
-## wrap it around the grip in a thumb-up fist. Finger curl (0 = open, 1 = fist) follows real
-## tracked joints (hand tracking) or trigger/grip (controllers).
+## into a palm frame (palm centre at origin, fingers -Z, back of hand +Y, right thumb -X) and
+## wrapped around the held controller's grip in a thumb-up fist. ZenoFit is controller-only:
+## finger curl (0 = open, 1 = fist) follows the controller's trigger/grip.
 
 const HAND_GLB_PATH: String = "res://assets/Hand_textured.glb"
 const HAND_LENGTH_M: float = 0.185
@@ -16,6 +15,12 @@ const CURL_SMOOTH_RATE: float = 18.0
 const FIST_CURLS: Array[float] = [0.85, 1.0, 1.0, 1.0, 1.0]
 ## Soft open cup (palms holding a ball of energy), used while charging the Wide Split chi orb.
 const CUP_CURLS: Array[float] = [0.20, 0.32, 0.36, 0.40, 0.44]
+## Relaxed "holding a handle" curl: the fingers wrap a ~3 cm grip (swords, fans, rope grips).
+const GRIP_CURLS: Array[float] = [0.70, 0.80, 0.80, 0.80, 0.80]
+## Centre of the fist cavity at GRIP_CURLS in the palm frame (right hand; X mirrored for the left),
+## measured from the rig: under the palm (-Y) and inside the curled fingers (-Z), between the
+## index and pinky. A held object's grip goes exactly here so it never cuts through the fingers.
+const GRIP_OFFSET := Vector3(0.007, -0.025, -0.029)
 ## Controller aim pose -> palm centre (local to the aim pose, right hand; X mirrored for left).
 const CONTROLLER_PALM_OFFSET := Vector3(0.022, -0.030, 0.075)
 ## Hand-identity marker on the back of each hand, in the same colours the game uses for that
@@ -211,55 +216,44 @@ func _apply_curls() -> void:
 			var q := (b["rest"] as Quaternion) * Quaternion(b["axis"] as Vector3, float(b["max_rad"]) * _curls[f])
 			_skeleton.set_bone_pose_rotation(int(b["idx"]), q)
 
-## Hand tracking: palm joint pose maps 1:1 onto the re-framed model.
-func place_from_palm(palm_origin_world: Vector3, palm_basis_world: Basis) -> void:
-	global_transform = Transform3D(palm_basis_world.orthonormalized(), palm_origin_world)
+## Current finger joint + tip positions (after curls) in this node's palm frame; works headless
+## (skeleton global poses are composed by hand). Used by the grip clearance test.
+func get_finger_points_local() -> Array[Vector3]:
+	var out: Array[Vector3] = []
+	if _skeleton == null:
+		return out
+	var sk_in_hand := Transform3D.IDENTITY
+	var n: Node = _skeleton
+	while n != null and n != self:
+		if n is Node3D:
+			sk_in_hand = (n as Node3D).transform * sk_in_hand
+		n = n.get_parent()
+	for f in range(1, FINGER_CHAINS.size()):
+		for spec in FINGER_CHAINS[f]:
+			var idx := _skeleton.find_bone(String(spec[0]))
+			if idx < 0:
+				continue
+			for b in [idx] + Array(_skeleton.get_bone_children(idx)):
+				var g := _skeleton.get_bone_pose(int(b))
+				var par := _skeleton.get_bone_parent(int(b))
+				while par >= 0:
+					g = _skeleton.get_bone_pose(par) * g
+					par = _skeleton.get_bone_parent(par)
+				out.append(sk_in_hand * g.origin)
+	return out
 
-## Converts Godot 4.3+ XRHandTracker joint basis (SkeletonProfileHumanoid convention: +Y along
-## fingers, -Z out of back of hand, +X right thumb / -X left thumb, produced by Godot's OpenXR
-## Quaternion(0, -sqrt(0.5), sqrt(0.5), 0) adjustment) into the OpenXR palm convention expected by
-## ZenoHandVisual (-Z along fingers, +Y out of back of hand, -X right thumb / +X left thumb).
-static func humanoid_joint_to_palm_basis(ht_basis: Basis) -> Basis:
-	var b := ht_basis.orthonormalized()
-	return Basis(-b.x, -b.z, -b.y).orthonormalized()
-
-## Builds the right-handed OpenXR palm basis (-Z fingers, +Y back of hand, -X right thumb / +X left
-## thumb) directly from 3D wrist + knuckle joint positions, matching _compute_model_reframe() 1:1
-## regardless of XR runtime quaternion conventions. Returns Basis.IDENTITY only if inputs collapse;
-## check can_build_palm_basis_from_joints() first when joint validity is uncertain.
-static func can_build_palm_basis_from_joints(
-	wrist: Vector3,
-	index_knuckle: Vector3,
-	middle_knuckle: Vector3,
-	pinky_knuckle: Vector3
-) -> bool:
-	if not (wrist.is_finite() and index_knuckle.is_finite() and middle_knuckle.is_finite() and pinky_knuckle.is_finite()):
-		return false
-	var raw_fwd := middle_knuckle - wrist
-	var raw_across := pinky_knuckle - index_knuckle
-	if raw_fwd.length_squared() < 0.0004 or raw_across.length_squared() < 0.0001:
-		return false
-	var fwd := raw_fwd.normalized()
-	var ortho := raw_across - fwd * fwd.dot(raw_across)
-	return ortho.length_squared() >= 1e-5
-
-static func palm_basis_from_joints(
-	wrist: Vector3,
-	index_knuckle: Vector3,
-	middle_knuckle: Vector3,
-	pinky_knuckle: Vector3,
-	left_hand: bool
-) -> Basis:
-	var fwd := (middle_knuckle - wrist).normalized()
-	var across := (index_knuckle - pinky_knuckle) if left_hand else (pinky_knuckle - index_knuckle)
-	var x_axis := (across - fwd * fwd.dot(across)).normalized()
-	var y_axis := x_axis.cross(fwd).normalized()
-	return Basis(x_axis, y_axis, -fwd).orthonormalized()
-
-## Converts an aim-pose basis (+Y thumb-up, -Z forward) into the OpenXR palm basis for that hand.
-static func aim_to_palm_basis(aim_basis: Basis, left_hand: bool) -> Basis:
-	var roll := Basis(Vector3.BACK, deg_to_rad(90.0 if left_hand else -90.0))
-	return (aim_basis.orthonormalized() * roll).orthonormalized()
+## World transform of a held object's grip: origin = centre of the closed fist (GRIP_OFFSET);
+## +Y = grip axis leaving the fist on the THUMB side (where a sword blade / fan ribs come out);
+## +Z = the hand's +Z (back toward the wrist, i.e. toward the player for a thumb-up hold);
+## +X = Y x Z (the back-of-hand normal for the right hand). Works in and out of the scene tree.
+func get_grip_world() -> Transform3D:
+	var xf := global_transform if is_inside_tree() else transform
+	var b := xf.basis.orthonormalized()
+	var y := b.x * (1.0 if is_left else -1.0)
+	var z := b.z
+	var x := y.cross(z).normalized()
+	var off := GRIP_OFFSET * Vector3(-1.0 if is_left else 1.0, 1.0, 1.0)
+	return Transform3D(Basis(x, y, z), xf * off)
 
 ## Controllers (aim pose): thumb-up fist wrapped around the grip, palm slightly behind the aim origin.
 func place_from_controller(aim_origin_world: Vector3, aim_basis_world: Basis) -> void:

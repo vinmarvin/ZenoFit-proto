@@ -3,13 +3,13 @@
 importer="scene"
 importer_version=1
 type="PackedScene"
-uid="uid://d3qsi4anko505"
-path="res://.godot/imported/Furin.glb-cc63b0a469ba212e6d947a13cd1b9b2e.scn"
+uid="uid://bj01gn5vkespn"
+path="res://.godot/imported/Handpan.glb-f07c0ded02570da2ec5793efe0eb8219.scn"
 
 [deps]
 
-source_file="res://assets/Furin.glb"
-dest_files=["res://.godot/imported/Furin.glb-cc63b0a469ba212e6d947a13cd1b9b2e.scn"]
+source_file="res://assets/Handpan.glb"
+dest_files=["res://.godot/imported/Handpan.glb-f07c0ded02570da2ec5793efe0eb8219.scn"]
 
 [params]
 

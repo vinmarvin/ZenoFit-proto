@@ -1,6 +1,49 @@
 [gd_scene format=3 uid="uid://qt7iuwjkmjia"]
 
 [ext_resource type="Script" uid="uid://c7mq6wsfyu8pj" path="res://main.gd" id="1_ig7tw"]
+[ext_resource type="Script" uid="uid://derj4ll67tsw" path="res://mascot/floating_mascot_coach.gd" id="1_h2yge"]
+[ext_resource type="Script" uid="uid://b0v8vfn3hnynx" path="res://ui/world_ui.gd" id="2_1bvp3"]
+[ext_resource type="Script" uid="uid://ie5now0r82pq" path="res://core/hand_visual.gd" id="3_lquwl"]
+
+[sub_resource type="Environment" id="Environment_7mycd"]
+background_mode = 1
+background_color = Color(0.14, 0.16, 0.14, 1)
+ambient_light_source = 2
+ambient_light_color = Color(0.88, 0.86, 0.8, 1)
+ambient_light_energy = 0.82
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_272bh"]
+albedo_color = Color(0.16, 0.2, 0.16, 1)
+roughness = 0.9
+
+[sub_resource type="CylinderMesh" id="CylinderMesh_5vw27"]
+top_radius = 1.5
+bottom_radius = 1.5
+height = 0.03
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_kek77"]
+transparency = 1
+shading_mode = 0
+albedo_color = Color(0.45, 0.92, 0.8, 0.42)
+
+[sub_resource type="CylinderMesh" id="CylinderMesh_4c57u"]
+top_radius = 0.0025
+bottom_radius = 0.0035
+height = 1.0
+radial_segments = 8
+rings = 1
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_efxa6"]
+transparency = 1
+shading_mode = 0
+albedo_color = Color(0.98, 0.8, 0.42, 0.42)
+
+[sub_resource type="CylinderMesh" id="CylinderMesh_dg77c"]
+top_radius = 0.0025
+bottom_radius = 0.0035
+height = 1.0
+radial_segments = 8
+rings = 1
 
 [node name="XROrigin3D" type="XROrigin3D" unique_id=612095707]
 script = ExtResource("1_ig7tw")
@@ -12,3 +55,44 @@ tracker = &"left_hand"
 
 [node name="RightController" type="XRController3D" parent="." unique_id=1811855231]
 tracker = &"right_hand"
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="." unique_id=2039137292]
+environment = SubResource("Environment_7mycd")
+
+[node name="DirectionalLight3D" type="DirectionalLight3D" parent="." unique_id=1677137998]
+transform = Transform3D(0.8480481, 0.3938068, -0.35458517, 0, 0.66913056, 0.74314487, 0.52991927, -0.63022256, 0.5674549, 0, 0, 0)
+light_color = Color(1, 0.96, 0.88, 1)
+light_energy = 0.82
+shadow_enabled = false
+
+[node name="StaticSeatedReferencePlatform" type="MeshInstance3D" parent="." unique_id=52265044]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.95, 0)
+material_override = SubResource("StandardMaterial3D_272bh")
+cast_shadow = 0
+mesh = SubResource("CylinderMesh_5vw27")
+
+[node name="SessionArena" type="Node3D" parent="." unique_id=552491286]
+
+[node name="FloatingMascotCoach" type="Node3D" parent="." unique_id=1085450014]
+script = ExtResource("1_h2yge")
+
+[node name="WorldUI" type="Node3D" parent="." unique_id=1009909877]
+script = ExtResource("2_1bvp3")
+
+[node name="LeftHandModel" type="Node3D" parent="." unique_id=195039830]
+script = ExtResource("3_lquwl")
+
+[node name="RightHandModel" type="Node3D" parent="." unique_id=879202725]
+script = ExtResource("3_lquwl")
+
+[node name="LeftMenuRay" type="MeshInstance3D" parent="." unique_id=1069672798]
+visible = false
+material_override = SubResource("StandardMaterial3D_kek77")
+cast_shadow = 0
+mesh = SubResource("CylinderMesh_4c57u")
+
+[node name="RightMenuRay" type="MeshInstance3D" parent="." unique_id=1628115095]
+visible = false
+material_override = SubResource("StandardMaterial3D_efxa6")
+cast_shadow = 0
+mesh = SubResource("CylinderMesh_dg77c")

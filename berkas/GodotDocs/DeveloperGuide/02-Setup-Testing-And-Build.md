@@ -15,7 +15,7 @@
   - `/interaction_profiles/bytedance/pico4s_controller` (PICO 4 Ultra)
   - `/interaction_profiles/oculus/touch_controller` (Meta Quest 2 / 3 / 3S)
   - `/interaction_profiles/khr/generic_controller`
-  - `/interaction_profiles/ext/hand_interaction_ext`
+  - (Controllers only: no `hand_interaction_ext` profile; `openxr/extensions/hand_tracking=false` and the PICO/Meta export presets have hand tracking off.)
 
 ### Gitignored / Machine-Local Directories
 According to [`.gitignore`](../../../.gitignore), the following directories and artifacts are **not** stored in Git and are generated or installed locally on your workstation:
@@ -65,7 +65,7 @@ Desktop Simulator, headless acceptance tests, and Android APK export/sideloading
 ### Step A — Refresh the Class Cache (Fresh Clones / New Scripts)
 Always run `--import` once on a fresh checkout or after pulling commits that add new `class_name` scripts so `godot/.godot/global_script_class_cache.cfg` stays current.
 
-### Step B — Run the 195-Assertion Acceptance Suite & Boot Check
+### Step B — Run the 227-Assertion Acceptance Suite & Boot Check
 
 #### Linux
 ```bash
@@ -90,7 +90,7 @@ godot --headless --xr-mode off --path godot --quit-after 2
 
 Expected test summary (exit code `0`, zero parse errors, zero ObjectDB leaks):
 ```text
-TOTAL PASSED: 195 | TOTAL FAILED: 0
+TOTAL PASSED: 227 | TOTAL FAILED: 0
 ```
 
 > **Sandbox Note:** If `user://` cannot be written inside an isolated terminal sandbox, `SaveService` automatically falls back to `/tmp/zenofit_userdata/` without failing persistence.
@@ -208,6 +208,7 @@ If you are on the maintainer Linux setup that already has the gitignored `.andro
 
 ### Step 5.5 — Device Logs, Clean Reinstall & Linux Desktop Export
 - **View runtime logs from headset:** `adb logcat -s godot`
+- **Reach play-test diagnostics (logcat only, never shown in VR):** `adb logcat -s godot | grep "\[Reach\]"` prints `ReachDiagnostics` lines: the calibrated profile after calibration and at each round start (shoulder height/forward, arm & overhead reach, desk top/edge, `(default)` when uncalibrated), a target snapshot every `4 s` (`z` range, max arm elevation, max reach % of arm length, `deskZone` count), and a per-hand summary when the round leaves `ROUND_PLAY` (max reach %, max elevation, nearest `z`, % of frames inside the desk zone).
 - **Clean reinstall (clears cached permissions/APK signature mismatch):** `adb uninstall com.zenofit.app`
 - **Standalone Linux Desktop Binary (`preset.2`):**
   ```bash
