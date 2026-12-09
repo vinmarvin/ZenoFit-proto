@@ -177,9 +177,9 @@ All steps below work on **Linux, Windows, and macOS** to set up Android OpenXR b
 #### Method A — Godot Editor Export or One-Click Remote Deploy (Linux, Windows, macOS)
 - **One-Click Deploy:** With the headset connected and authorized in `adb devices`, click the **Remote Deploy (Android)** icon in the top-right Godot Editor toolbar and select **`PICO 4 Ultra (Android OpenXR)`** or **`Meta Quest (Android OpenXR)`**.
 - **Manual APK Export:** Open `Project -> Export...`, choose:
-  - **`PICO 4 Ultra (Android OpenXR)`** (`preset.0` -> `godot/build/Zenofit_PICO_v1_1.apk`), or
-  - **`Meta Quest (Android OpenXR)`** (`preset.1` -> `godot/build/Zenofit_MetaQuest_v1_1.apk`),
-  - both Android presets ship as `com.zenofit.app`, `version/code=2`, `version/name="1.1"`, arm64-v8a, debug-signed (`--export-debug`; sideload with `adb install -r`); the Quest manifest lists `quest2|quest3|quest3s|questpro` and keeps eye tracking optional (`required=false`),
+  - **`PICO 4 Ultra (Android OpenXR)`** (`preset.0` -> `godot/build/Zenofit_PICO_v1_2.apk`), or
+  - **`Meta Quest (Android OpenXR)`** (`preset.1` -> `godot/build/Zenofit_MetaQuest_v1_2.apk`),
+  - both Android presets ship as `com.zenofit.app`, `version/code=3`, `version/name="1.2"`, arm64-v8a, debug-signed (`--export-debug`; sideload with `adb install -r`); the Quest manifest lists `quest2|quest3|quest3s|questpro` and keeps eye tracking optional (`required=false`),
   and click **Export Project**.
 
 #### Method B — CLI Export + Manual ADB Sideload & Launch (Linux, Windows, macOS)
@@ -188,22 +188,22 @@ Run from the repository root (`XR-FP/`, substituting your OS Godot binary if not
 1. **Export APK:**
    ```bash
    # PICO 4 / PICO 4 Ultra (preset.0)
-   godot --headless --xr-mode off --path godot --export-debug "PICO 4 Ultra (Android OpenXR)" build/Zenofit_PICO_v1_1.apk
+   godot --headless --xr-mode off --path godot --export-debug "PICO 4 Ultra (Android OpenXR)" build/Zenofit_PICO_v1_2.apk
 
    # Meta Quest 2 / 3 / 3S (preset.1)
-   godot --headless --xr-mode off --path godot --export-debug "Meta Quest (Android OpenXR)" build/Zenofit_MetaQuest_v1_1.apk
+   godot --headless --xr-mode off --path godot --export-debug "Meta Quest (Android OpenXR)" build/Zenofit_MetaQuest_v1_2.apk
    ```
 2. **Sideload & Launch via ADB** (add `-s <serial>` if multiple ADB devices are connected):
    ```bash
    adb shell am force-stop com.zenofit.app
-   adb install -r godot/build/Zenofit_PICO_v1_1.apk   # or Zenofit_MetaQuest_v1_1.apk
+   adb install -r godot/build/Zenofit_PICO_v1_2.apk   # or Zenofit_MetaQuest_v1_2.apk
    adb shell monkey -p com.zenofit.app -c android.intent.category.LAUNCHER 1
    ```
 
 #### Method C — Local Maintainer Scripts (Optional, Linux Workstation Only)
 If you are on the maintainer Linux setup that already has the gitignored `.android-build-tools/` directory populated (`jdk17/`, `sdk/`, `debug.keystore`), these scripts automate `editor_settings-4.7.tres`, Android Build Template installation, export, `adb install -r`, and launch:
-- **PICO 4 / PICO 4 Ultra:** `./.android-build-tools/build_and_install_pico.sh` (exports `godot/build/Zenofit_PICO_v1_1.apk`)
-- **Meta Quest 2 / 3 / 3S:** `./.android-build-tools/build_and_install_quest.sh` (exports `godot/build/Zenofit_MetaQuest_v1_1.apk`)
+- **PICO 4 / PICO 4 Ultra:** `./.android-build-tools/build_and_install_pico.sh` (exports `godot/build/Zenofit_PICO_v1_2.apk`)
+- **Meta Quest 2 / 3 / 3S:** `./.android-build-tools/build_and_install_quest.sh` (exports `godot/build/Zenofit_MetaQuest_v1_2.apk`)
 
 > Fresh Git clones do **not** include `.android-build-tools/`, and those scripts reference hardcoded Linux workstation paths (`/usr/bin/godot`, `/home/ramirez/...`). On any other Linux/Windows/macOS machine, use **Method A** or **Method B**.
 

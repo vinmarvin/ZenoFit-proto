@@ -8,7 +8,7 @@
 
 ## Engine, Platform & Render Budget
 - **Engine:** Godot `4.7.2.stable`, **GDScript only**, **`gl_compatibility` renderer**, OpenXR enabled (`Reference Space = Local / Seated`), Dynamic Foveation Level 2, `ETC2/ASTC` VRAM compression.
-- **Multi-Platform Targets:** **PICO 4 Ultra** (`preset.0` -> `build/Zenofit_PICO_v1_1.apk`), **Meta Quest 2 / 3 / 3S** (`preset.1` -> `build/Zenofit_MetaQuest_v1_1.apk`), and **Linux Desktop Simulator** (`preset.2`). Android package name: `com.zenofit.app`.
+- **Multi-Platform Targets:** **PICO 4 Ultra** (`preset.0` -> `build/Zenofit_PICO_v1_2.apk`), **Meta Quest 2 / 3 / 3S** (`preset.1` -> `build/Zenofit_MetaQuest_v1_2.apk`), and **Linux Desktop Simulator** (`preset.2`). Android package name: `com.zenofit.app`.
 - **Platform Abstraction:** All XR/vendor calls (OpenXR init, display refresh rate `72/90 Hz`, controller-only pose sampling, haptics, passthrough, recenter, SFX, background music) MUST pass through `godot/autoload/platform.gd`.
 - **Render Budget (72–90 FPS standalone mobile VR):**
   - Disable real-time shadows (`SHADOW_CASTING_SETTING_OFF` and `DirectionalLight3D.shadow_enabled = false`) across environment, props, Zeno, and 3D UI panels.
