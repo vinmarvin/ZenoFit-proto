@@ -23,6 +23,8 @@ const STROKE_RADIUS_MIN_RATIO: float = 0.6
 const STROKE_RADIUS_MAX_RATIO: float = 1.45
 const STROKE_WINDOW_RAD: float = 0.30
 const HANDPAN_SFX_PREFIX: String = "handpan_"
+## Half the minimum gap between the two handpan rims at the midline.
+const PAN_GAP_HALF_M: float = 0.006
 
 ## Handpans under the rings ([left, right]; null when unused or Handpan.glb is missing).
 var handpans: Array[HandpanProp] = [null, null]
@@ -62,7 +64,8 @@ func _compute_plane_and_centers() -> void:
 	_n_axis_spec = Vector3(0.0, cos(tilt_rad), -sin(tilt_rad))
 
 	var r := preset.orbit_radius_m
-	var center_x := maxf(profile.shoulder_width_m * 0.5 + 0.04, r + 0.07)
+	# Rings far enough apart that the two handpans (shell wider than the ring) never touch.
+	var center_x := maxf(maxf(profile.shoulder_width_m * 0.5 + 0.04, r + 0.07), HandpanProp.shell_radius_for_path(r) + PAN_GAP_HALF_M)
 	# Table plane at ~75% of the calibrated forward reach; raised if its near (lowest) edge
 	# would dip into the desk zone.
 	var rf := minf(profile.left_reach_forward_m, profile.right_reach_forward_m)
@@ -191,7 +194,7 @@ func _stroke_handpan(hand_spec: Vector3, is_left: bool) -> int:
 	var r := preset.orbit_radius_m
 	var field := -1
 	if absf(rel.dot(_n_axis_spec)) <= STROKE_PLANE_TOL_M and p2.length() >= r * STROKE_RADIUS_MIN_RATIO and p2.length() <= r * STROKE_RADIUS_MAX_RATIO:
-		field = HandpanProp.field_at_angle(atan2(p2.y, p2.x), STROKE_WINDOW_RAD)
+		field = pan.field_at_angle(atan2(p2.y, p2.x), STROKE_WINDOW_RAD)
 	var prev := _prev_field[idx]
 	_prev_field[idx] = field
 	if field < 0 or field == prev:

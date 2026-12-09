@@ -2,19 +2,19 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://b0ncmjidcux5y"
-path="res://.godot/imported/Handpan_Pan_Iron.png-306abab4cd5a537f847f4b4a9de4fa9b.ctex"
+uid="uid://dbu31ul0yd8vg"
+path="res://.godot/imported/Handpan_Pan_Nitrided_Normal.png-a68682cc8a00d8cb73e3a3fe46e8aace.ctex"
 metadata={
 "vram_texture": false
 }
 generator_parameters={
-"md5": "1264d63b2cc922808e8771e1d55d0ee1"
+"md5": "088d57839b6211a509686975b700a872"
 }
 
 [deps]
 
-source_file="res://assets/Handpan_Pan_Iron.png"
-dest_files=["res://.godot/imported/Handpan_Pan_Iron.png-306abab4cd5a537f847f4b4a9de4fa9b.ctex"]
+source_file="res://assets/Handpan_Pan_Nitrided_Normal.png"
+dest_files=["res://.godot/imported/Handpan_Pan_Nitrided_Normal.png-a68682cc8a00d8cb73e3a3fe46e8aace.ctex"]
 
 [params]
 

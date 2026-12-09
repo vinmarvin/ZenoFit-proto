@@ -430,10 +430,14 @@ func test_ex04_orbit_flow() -> void:
 		for k in range(HandpanProp.TONE_FIELDS):
 			var rel := bf.from_godot_world(pan.get_field_world(k)) - c_spec
 			var p2 := Vector2(rel.dot(orb._u_axis_spec), rel.dot(orb._v_axis_spec))
-			pans_ok = pans_ok and absf(p2.length() - preset.orbit_radius_m) < 0.01 \
-				and absf(angle_difference(atan2(p2.y, p2.x), HandpanProp.field_angle(k))) < 0.02 \
+			pans_ok = pans_ok and absf(p2.length() - pan.field_ring_radius(k, preset.orbit_radius_m)) < 0.005 \
+				and absf(p2.length() - preset.orbit_radius_m) < 0.06 * preset.orbit_radius_m \
+				and absf(angle_difference(atan2(p2.y, p2.x), pan.field_angle(k))) < 0.02 \
+				and absf(angle_difference(pan.field_angle(k), HandpanProp.default_field_angle(k) if i == 0 else PI - HandpanProp.default_field_angle(k))) < deg_to_rad(10.0) \
 				and absf(rel.dot(orb._n_axis_spec) + HandpanProp.PALM_CLEARANCE_M) < 0.006
-	_assert_true("HANDPAN", pans_ok, "Orbit Flow: a Handpan.glb under each ring, 8 hand-tinted tone fields on the traced circle at 45 deg steps, %.2f m below the hand plane; the right pan is mirrored" % HandpanProp.PALM_CLEARANCE_M)
+	# The two pans never overlap at the midline.
+	pans_ok = pans_ok and absf(orb._center_r_spec.x - orb._center_l_spec.x) >= 2.0 * HandpanProp.shell_radius_for_path(preset.orbit_radius_m)
+	_assert_true("HANDPAN", pans_ok, "Orbit Flow: a Handpan.glb under each ring, 8 hand-tinted tone fields on the traced circle (within 6%%) within 10 deg of the 45 deg steps, %.2f m below the hand plane; the right pan is a mirror image and the two pans never overlap" % HandpanProp.PALM_CLEARANCE_M)
 	var pl: HandpanProp = orb.handpans[0]
 	var pr: HandpanProp = orb.handpans[1]
 	_assert_true("HANDPAN-NOTE", orb.notes_played >= 6 and orb.last_note >= 0 and pl != null and pr != null and pl.strike_count == pr.strike_count and pl.strike_count >= 6, "Stroking along the rings strikes tone fields (%d notes); mirrored hands hit the same note together, so each note plays once" % orb.notes_played)
@@ -497,8 +501,11 @@ func test_ex05_wrist_twist() -> void:
 		fans_ok = fans_ok and fan != null and fan.model_loaded and not fan.is_ghost and fan.tinted_surfaces >= 2 \
 			and fan.accent_color.is_equal_approx(WristTwistMechanic.DIAL_LEFT_COL if i == 0 else WristTwistMechanic.DIAL_RIGHT_COL) \
 			and gh != null and gh.is_ghost and is_equal_approx(gh.open_deg, TessenProp.OPEN_MAX_DEG) \
-			and absf(fan.get_rib_angle_deg(TessenProp.RIB_COUNT - 1) - fan.open_deg * 0.5) < 0.5
-	_assert_true("TESSEN-PROPS", fans_ok, "Wrist Twist: an iron Tessen.glb fan in each hand (11 ribs spread by the script, rivet + leaf edge tinted Mint / Amber) and a translucent full-open ghost fan at the target")
+			and fan._folds.all(func(f): return f != null) \
+			and absf(-rad_to_deg(fan._folds[TessenProp.FOLD_COUNT - 1].rotation.z) - (fan.get_fold_angle_deg(TessenProp.FOLD_COUNT - 1) - TessenProp._fold_native_deg(TessenProp.FOLD_COUNT - 1))) < 0.5 \
+			and fan.get_fold_angle_deg(TessenProp.FOLD_COUNT - 1) < fan.open_deg * 0.5 \
+			and gh._folds.all(func(f): return f != null) and absf(gh._folds[0].rotation.z) < 0.001
+	_assert_true("TESSEN-PROPS", fans_ok, "Wrist Twist: a ChineseFan.glb folding fan in each hand (11 wedges folded about the pivot by the script, rivet + leaf edge tinted Mint / Amber) and a translucent full-open ghost fan at the target")
 	var fl := Vector3(-0.22, -0.02, 0.46)
 	var fr := Vector3(0.22, -0.02, 0.46)
 	var tl := tf._target_deg_for(ZenoEnums.Hand.LEFT)
@@ -1321,7 +1328,7 @@ func test_ui_flow_hud_ergonomics_and_no_debug_strings(host_root: Node = null) ->
 		for f in DirAccess.get_files_at(dir_path):
 			if (f.ends_with(".glb") or f.ends_with(".ogg")) and not credited.has(f):
 				missing.append(f)
-	_assert_true("CREDITS-COMPLETE", missing.is_empty() and joined.contains("VitaWrap") and joined.contains("CC BY 4.0") and joined.contains("Pixabay"), "Credits name every shipped .glb / .ogg (missing: %s), incl. the CC BY 4.0 wood-hit sample by VitaWrap and the Pixabay chi-charge sample" % ", ".join(missing))
+	_assert_true("CREDITS-COMPLETE", missing.is_empty() and joined.contains("VitaWrap") and joined.contains("CC BY 4.0") and joined.contains("Pixabay") and joined.contains("paluskaEszti") and joined.contains("Alex Sanches") and joined.contains("ryanbelajarcoding@gmail.com"), "Credits name every shipped .glb / .ogg (missing: %s), incl. the CC BY 4.0 wood-hit sample by VitaWrap, the Pixabay chi-charge sample, the CC BY 4.0 handpan (paluskaEszti) and fan (Alex Sanches) models and the contact email for asset concerns" % ", ".join(missing))
 
 	if host_root != null:
 		host_root.remove_child(ui)

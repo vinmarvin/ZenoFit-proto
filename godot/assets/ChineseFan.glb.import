@@ -3,13 +3,13 @@
 importer="scene"
 importer_version=1
 type="PackedScene"
-uid="uid://cjdrlycmhh55y"
-path="res://.godot/imported/Tessen.glb-d887abd7eea7dc3ecf94e1dbd08204f0.scn"
+uid="uid://dvgt2xjnoovyv"
+path="res://.godot/imported/ChineseFan.glb-fdd0a38f09d2fe5320ca3ea5e1c84855.scn"
 
 [deps]
 
-source_file="res://assets/Tessen.glb"
-dest_files=["res://.godot/imported/Tessen.glb-d887abd7eea7dc3ecf94e1dbd08204f0.scn"]
+source_file="res://assets/ChineseFan.glb"
+dest_files=["res://.godot/imported/ChineseFan.glb-fdd0a38f09d2fe5320ca3ea5e1c84855.scn"]
 
 [params]
 

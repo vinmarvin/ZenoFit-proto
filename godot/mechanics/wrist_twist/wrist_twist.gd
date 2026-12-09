@@ -10,9 +10,9 @@ extends MechanicBase
 ## the whole arm during a rep (> REP_ZONE_RADIUS_M) is still rejected. Each hand latches its
 ## own short hold and then stays LOCKED: once one wrist reaches its marker that hand can relax
 ## (its fan snaps fully open and stays on the target) while the other hand finishes the turn.
-## Each hand holds an iron folding fan (`TessenProp`, Tessen.glb) that turns with the wrist and
+## Each hand holds a folding fan (`TessenProp`, ChineseFan.glb) that turns with the wrist and
 ## opens wider the closer it gets to the target; a translucent ghost fan shows the target pose.
-## The old dials are only the fallback when Tessen.glb is missing.
+## The old dials are only the fallback when ChineseFan.glb is missing.
 
 const DIAL_LEFT_COL := Color(0.32, 0.85, 0.72)
 const DIAL_RIGHT_COL := Color(0.95, 0.68, 0.28)
@@ -49,7 +49,7 @@ var _hold_r: float = 0.0
 var _done_l: bool = false
 var _done_r: bool = false
 var _elapsed_s: float = 0.0
-## Held fans and target ghost fans ([left, right]; null when unused or Tessen.glb missing).
+## Held fans and target ghost fans ([left, right]; null when unused or ChineseFan.glb missing).
 var fans: Array[TessenProp] = [null, null]
 var ghost_fans: Array[TessenProp] = [null, null]
 var fan_snaps: int = 0

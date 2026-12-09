@@ -1310,6 +1310,7 @@ func _build_credits_body() -> Control:
 	for t in ZenoCredits.TOOLS:
 		tools.append(ZenoI18n.pick(t[0], t[1]))
 	right.add_child(DojoPanel3D.make_label("\n".join(tools), 14, DojoPanel3D.COL_TEXT_MUTED))
+	right.add_child(DojoPanel3D.make_label(ZenoI18n.pick(ZenoCredits.CONTACT[0], ZenoCredits.CONTACT[1]), 14, DojoPanel3D.COL_TEXT_MAIN))
 	right.add_child(DojoPanel3D.make_label(ZenoI18n.pick(ZenoCredits.DISCLAIMER[0], ZenoCredits.DISCLAIMER[1]), 15, DojoPanel3D.COL_ACCENT_TEAL))
 	return row
 

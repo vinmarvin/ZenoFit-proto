@@ -32,9 +32,15 @@ const MODELS := [
 	{"title": ["Zeno mascot, karate breaking board", "Maskot Zeno, papan pukul karate"],
 		"by": ["Generated with Claude Sonnet 5.5, prepared in Blender by the team", "Dibuat dengan Claude Sonnet 5.5, dirapikan di Blender oleh tim"], "license": "",
 		"files": ["Zeno_WithTexture.glb", "KarateBoard.glb"]},
-	{"title": ["Bell-rope rig, bokken swords, meditation hoops, handpans, tessen fans", "Lonceng tali, pedang bokken, ring meditasi, handpan, kipas tessen"],
+	{"title": ["\"handpan modell\" (Orbit Flow handpans)", "\"handpan modell\" (handpan Orbit Flow)"],
+		"by": ["paluskaEszti — Sketchfab (retextured as nitrided steel and split into tone fields by Team ZenoFit)", "paluskaEszti — Sketchfab (tekstur baru baja nitrida & area nada dipisah oleh Tim ZenoFit)"], "license": "CC BY 4.0",
+		"files": ["Handpan.glb"]},
+	{"title": ["\"Chinese Hand Fan\" (Wrist Twist fans)", "\"Chinese Hand Fan\" (kipas Wrist Twist)"],
+		"by": ["Alex Sanches — Sketchfab (cut into folding sections, hand-colour rivet added by Team ZenoFit)", "Alex Sanches — Sketchfab (dipotong jadi bagian lipat & paku warna tangan ditambah oleh Tim ZenoFit)"], "license": "CC BY 4.0",
+		"files": ["ChineseFan.glb"]},
+	{"title": ["Bell-rope rig, bokken swords, meditation hoops", "Lonceng tali, pedang bokken, ring meditasi"],
 		"by": ["Team ZenoFit — procedural Blender models (asset/Objects/*_build.py)", "Tim ZenoFit — model Blender prosedural (asset/Objects/*_build.py)"], "license": "",
-		"files": ["BellRig.glb", "Bokken.glb", "MeditationHoop.glb", "Handpan.glb", "Tessen.glb"]},
+		"files": ["BellRig.glb", "Bokken.glb", "MeditationHoop.glb"]},
 ]
 
 ## Audio.
@@ -57,6 +63,13 @@ const TOOLS := [
 	["Godot Engine 4.7 (MIT License)", "Godot Engine 4.7 (Lisensi MIT)"],
 	["OpenXR — Khronos Group", "OpenXR — Khronos Group"],
 	["Blender (procedural modelling, asset preparation)", "Blender (pemodelan prosedural, persiapan aset)"],
+]
+
+## Contact for attribution / plagiarism concerns about any asset.
+const CONTACT_EMAIL := "ryanbelajarcoding@gmail.com"
+const CONTACT := [
+	"Asset or attribution concern? Email us: " + CONTACT_EMAIL,
+	"Ada keberatan soal aset atau atribusi? Email kami: " + CONTACT_EMAIL,
 ]
 
 const DISCLAIMER := [
