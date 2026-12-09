@@ -219,7 +219,7 @@ static func get_exercise_preview_steps(id: int) -> Array[String]:
 			ExerciseId.BOARD_SMASH:
 				return [
 					"Papan Mint untuk tangan kiri, Amber untuk tangan kanan — papan diam, julurkan tanganmu",
-					"Pukul lurus, silang ke sisi lain, ke atas, hook, atau uppercut sesuai posisi papan",
+					"Pukul lurus, jab jauh sampai lengan lurus, silang melewati tengah badan, ke atas, hook, atau uppercut sesuai posisi papan",
 					"Pukul tegas dari bahu; dorongan pelan tidak mematahkan papan"
 				]
 			ExerciseId.WIDE_SPLIT:
@@ -292,7 +292,7 @@ static func get_exercise_preview_steps(id: int) -> Array[String]:
 		ExerciseId.BOARD_SMASH:
 			return [
 				"Mint boards are for your left hand, Amber for your right — boards stay put, reach out to them",
-				"Punch straight, cross to the other side, high, hook, or uppercut to match where the board sits",
+				"Punch straight, long-jab to full reach, cross over the body, high, hook, or uppercut to match where the board sits",
 				"Punch crisply from the shoulder; a slow push will not break a board"
 			]
 		ExerciseId.WIDE_SPLIT:

@@ -1,7 +1,7 @@
 class_name BoardSmashMechanic
 extends MechanicBase
 
-## Board Smash (Seated Karate Board Break: Straight, Cross, High, Hook and Uppercut strikes).
+## Board Smash (Seated Karate Board Break: Straight, Long Jab, Cross, High, Hook and Uppercut strikes).
 ## Bare-hand strikes (palm -> knuckle segment, ZenoGeometry.HAND_STRIKE_REACH_M) break
 ## KarateBoard.glb boards tinted in the matching hand color. No batons, no arrow markers.
 ##
@@ -9,14 +9,18 @@ extends MechanicBase
 ## reach and waits there, so the player has to reach out and punch it (a board never travels into
 ## a resting fist). A break needs a real punch: the striking hand must be pulled back clear of the
 ## board first (re-arm), and must arrive at punch speed. A slow push only nudges the board.
-## Boards are not tied to the hand's own side: Cross boards sit across the body midline (right hand
-## punches to the left, and vice versa) and High boards sit a little higher, so the player has to
-## move each hand left, right and up instead of repeating one motion.
+## The knuckles must actually reach the board (CONTACT_DEPTH_M of its plane) before a contact counts,
+## so boards sit out at a real arm's reach instead of breaking while the fist is still near the chest.
+## Boards are not tied to the hand's own side: Cross boards sit well across the body midline (right
+## hand punches over to the left, and vice versa, and the knuckles must cross the midline), Long Jab
+## boards sit near the end of the calibrated reach, and High boards sit a little higher, so the player
+## has to cross over, stretch out and reach up instead of repeating one short punch.
 
 const MINT_LEFT := Color(0.32, 0.85, 0.72)
 const AMBER_RIGHT := Color(0.95, 0.68, 0.28)
 
 const PATTERN_FRONT := "front"
+const PATTERN_REACH := "reach"
 const PATTERN_CROSS := "cross"
 const PATTERN_HIGH := "high"
 const PATTERN_HOOK := "hook"
@@ -40,26 +44,44 @@ var _nudge_s: float = 0.0
 
 ## Minimum distance between consecutive boards so the next one is never in nearly the same spot.
 const MIN_SPAWN_SEPARATION_M: float = 0.12
-## Own-side boards (Straight / High / Hook / Uppercut) keep this gap from the body midline;
-## Cross boards sit on the OTHER side of it.
+## Own-side boards (Straight / Long Jab / High / Hook / Uppercut) keep this gap from the body
+## midline; Cross boards sit on the OTHER side of it.
 const SIDE_MIDLINE_GAP_M: float = 0.05
-const SIDE_OUTER_LIMIT_M: float = 0.32
-const CROSS_X_MIN_M: float = 0.04
-const CROSS_X_MAX_M: float = 0.18
+const SIDE_OUTER_LIMIT_M: float = 0.34
+## Cross boards sit this far across the midline: out to about the opposite shoulder.
+const CROSS_X_MIN_M: float = 0.10
+const CROSS_X_MAX_M: float = 0.30
+## A Cross contact only counts once the knuckles are across the midline (at most this far on the
+## striking hand's own side), so the arm really crosses the body.
+const CROSS_MIDLINE_TOL_M: float = 0.02
 ## Strike heights stay around the chest (chest-local Y): never so low that a punch follows through
 ## into the desk. High boards go up to about chin height, never overhead.
 const STRIKE_Y_MIN_M: float = -0.02
 const STRIKE_Y_MAX_M: float = 0.18
 const STRIKE_Y_HIGH_MIN_M: float = 0.13
 const STRIKE_Y_HIGH_MAX_M: float = 0.24
-## Board depth: the palm reaches between (k - REACH_BAND_K) and k of the calibrated forward reach
-## (k = preset.reach_factor_k <= 0.85), plus the palm -> knuckle offset. Depth is re-rolled per board.
-const REACH_BAND_K: float = 0.15
-const KNUCKLE_OFFSET_M: float = 0.08
-const BOARD_Z_MIN_M: float = 0.30
-const BOARD_Z_MAX_M: float = 0.80
-## Diagonal boards (Cross / Hook / Uppercut) are pulled in so the palm stays within the calibrated
-## arm length measured from that hand's shoulder.
+## Board depth = where the PALM is when the knuckles make contact, as a fraction of the calibrated
+## forward reach rf (k = preset.reach_factor_k, never above ComfortProfile.MAX_REACH_FACTOR_K):
+##   Straight   k - 0.10 .. k              Long Jab   k + 0.02 .. k + 0.10 (capped at 0.85)
+##   Cross/High k - 0.12 .. k - 0.02       Hook / Uppercut  bent-arm strikes, closer in
+## plus the palm -> board distance (knuckle segment + contact depth). Re-rolled per board.
+const REACH_BAND_K: float = 0.10
+const STRETCH_K_MIN_BONUS: float = 0.02
+const STRETCH_K_MAX_BONUS: float = 0.10
+const ANGLED_K_MIN_DROP: float = 0.12
+const ANGLED_K_MAX_DROP: float = 0.02
+const HOOK_K_MIN_DROP: float = 0.25
+const HOOK_K_MAX_DROP: float = 0.12
+const UPPERCUT_K_MIN_DROP: float = 0.30
+const UPPERCUT_K_MAX_DROP: float = 0.15
+## The knuckles must get within this distance of the board's plane (chest-local z) before a
+## contact counts; Hook / Uppercut arc into the board, so they get a little more slack.
+const CONTACT_DEPTH_M: float = 0.07
+const ARC_CONTACT_DEPTH_M: float = 0.10
+const BOARD_Z_MIN_M: float = 0.36
+const BOARD_Z_MAX_M: float = 0.95
+## Every board is pulled in (and Cross boards also slid back toward the striking shoulder) so the
+## palm stays within the calibrated arm length measured from that hand's shoulder.
 const ARM_REACH_LIMIT_FACTOR: float = 1.0
 ## Extra time on top of the beat lifetime: the player has to reach a board that does not come to them.
 const REACH_TIME_BONUS_S: float = 0.6
@@ -102,14 +124,54 @@ func get_solid_punch_speed_mps() -> float:
 		ZenoEnums.DifficultyTier.ACTIVE: return SOLID_PUNCH_SPEED_ACTIVE
 		_: return SOLID_PUNCH_SPEED_STANDARD
 
-## Depth band (board centre z, chest-local) for the given hand before pattern adjustments.
-func get_board_depth_range(hand: int) -> Vector2:
+## Knuckle -> board-plane slack for the pattern (see CONTACT_DEPTH_M).
+static func get_contact_depth_m(pattern: String) -> float:
+	return ARC_CONTACT_DEPTH_M if (pattern == PATTERN_HOOK or pattern == PATTERN_UPPERCUT) else CONTACT_DEPTH_M
+
+## Palm -> board centre distance (along +z) at the moment of contact for the pattern.
+static func get_palm_to_board_m(pattern: String) -> float:
+	return ZenoGeometry.HAND_STRIKE_REACH_M + get_contact_depth_m(pattern)
+
+## Palm-at-contact band for the pattern, as fractions of the calibrated forward reach.
+func get_palm_reach_band(pattern: String) -> Vector2:
+	var cap := ComfortProfile.MAX_REACH_FACTOR_K
+	var k := clampf(preset.reach_factor_k, 0.30, cap)
+	var lo := k - REACH_BAND_K
+	var hi := k
+	match pattern:
+		PATTERN_REACH:
+			lo = minf(k + STRETCH_K_MIN_BONUS, cap - 0.04)
+			hi = minf(k + STRETCH_K_MAX_BONUS, cap)
+		PATTERN_CROSS, PATTERN_HIGH:
+			lo = k - ANGLED_K_MIN_DROP
+			hi = k - ANGLED_K_MAX_DROP
+		PATTERN_HOOK:
+			lo = k - HOOK_K_MIN_DROP
+			hi = k - HOOK_K_MAX_DROP
+		PATTERN_UPPERCUT:
+			lo = k - UPPERCUT_K_MIN_DROP
+			hi = k - UPPERCUT_K_MAX_DROP
+	return Vector2(clampf(lo, 0.25, cap), clampf(hi, 0.25, cap))
+
+## Depth band (board centre z, chest-local) for the given hand and pattern, before the arm-length pull-in.
+func get_board_depth_range(hand: int, pattern: String = PATTERN_FRONT) -> Vector2:
 	var rf := profile.get_reach_forward_m(hand)
-	var k := clampf(preset.reach_factor_k, 0.30, ComfortProfile.MAX_REACH_FACTOR_K)
-	var off := get_target_distance_offset_m()
-	var z_lo := clampf(rf * (k - REACH_BAND_K) + KNUCKLE_OFFSET_M + off, BOARD_Z_MIN_M, BOARD_Z_MAX_M)
-	var z_hi := clampf(rf * k + KNUCKLE_OFFSET_M + off, BOARD_Z_MIN_M, BOARD_Z_MAX_M)
+	var band := get_palm_reach_band(pattern)
+	var off := get_palm_to_board_m(pattern) + get_target_distance_offset_m()
+	var z_lo := clampf(rf * band.x + off, BOARD_Z_MIN_M, BOARD_Z_MAX_M)
+	var z_hi := clampf(rf * band.y + off, BOARD_Z_MIN_M, BOARD_Z_MAX_M)
 	return Vector2(z_lo, maxf(z_lo, z_hi))
+
+## True once the striking fist has actually reached the board: knuckles at (or past) its plane and,
+## for a Cross board, across the body midline. Short of that a sphere graze is not a strike yet.
+func _knuckles_reached_board(strike_pos: Vector3) -> bool:
+	if strike_pos.z < _hit_pos_spec.z - get_contact_depth_m(_pattern) - 1e-5:
+		return false
+	if _pattern == PATTERN_CROSS:
+		var side_sign := -1.0 if _active_hand == ZenoEnums.Hand.LEFT else 1.0
+		if strike_pos.x * side_sign > CROSS_MIDLINE_TOL_M + 1e-5:
+			return false
+	return true
 
 func _on_start() -> void:
 	_beat_timer_s = 0.20
@@ -182,7 +244,11 @@ func update_mechanic(
 		if _pattern == PATTERN_UPPERCUT and swing_vec.y > 0.01:
 			y_check = maxf(y_check, 0.03)
 		var strike_pos := Vector3(tip_curr.x, y_check, maxf(hand_curr.z, tip_curr.z))
-		if not bool(_hand_armed.get(used_hand, false)):
+		if not _knuckles_reached_board(strike_pos):
+			# Still on the way (short of the board, or a Cross punch not yet over the midline):
+			# not a strike yet, and no penalty.
+			pass
+		elif not bool(_hand_armed.get(used_hand, false)):
 			# Hand was already resting at / inside the board: it must pull back and punch again.
 			_show_soft_hint(ZenoI18n.pick("Pull your fist back, then punch!", "Tarik kepalan dulu, lalu pukul!"))
 		elif not MechanicsMath.board_smash_is_valid_strike(strike_pos, eff_speed, _pattern, 0.16, get_min_punch_speed_mps()):
@@ -246,12 +312,12 @@ func _update_nudge(dt: float) -> void:
 	_set_node_world_pos(_active_board, _hit_pos_spec + wobble)
 
 func _pick_pattern() -> String:
-	# Weighted mix, never 3 of a kind in a row. Gentle: Straight / Cross / High only.
+	# Weighted mix, never 3 of a kind in a row. Gentle: Straight / Cross / Long Jab / High only.
 	var weights: Dictionary
 	if preset.tier == ZenoEnums.DifficultyTier.GENTLE:
-		weights = {PATTERN_FRONT: 0.45, PATTERN_CROSS: 0.35, PATTERN_HIGH: 0.20}
+		weights = {PATTERN_FRONT: 0.35, PATTERN_CROSS: 0.30, PATTERN_REACH: 0.15, PATTERN_HIGH: 0.20}
 	else:
-		weights = {PATTERN_FRONT: 0.28, PATTERN_CROSS: 0.26, PATTERN_HIGH: 0.16, PATTERN_HOOK: 0.15, PATTERN_UPPERCUT: 0.15}
+		weights = {PATTERN_FRONT: 0.20, PATTERN_CROSS: 0.24, PATTERN_REACH: 0.18, PATTERN_HIGH: 0.14, PATTERN_HOOK: 0.12, PATTERN_UPPERCUT: 0.12}
 	var prev := _pattern
 	var roll := _rng.randf()
 	var picked: String = PATTERN_FRONT
@@ -273,10 +339,10 @@ func _spawn_board() -> void:
 	_pattern = _pick_pattern()
 
 	var side_sign := -1.0 if _active_hand == ZenoEnums.Hand.LEFT else 1.0
-	var depth := get_board_depth_range(_active_hand)
+	var depth := get_board_depth_range(_active_hand, _pattern)
 	var spread := 0.6 if preset.tier == ZenoEnums.DifficultyTier.GENTLE else 1.0
 
-	# Randomised strike spot per pattern so the player has to move each hand left, right and up.
+	# Randomised strike spot per pattern so the player has to cross over, stretch out and reach up.
 	var target := Vector3.ZERO
 	for _attempt in range(6):
 		target = _roll_spot(side_sign, spread, depth)
@@ -294,13 +360,16 @@ func _spawn_board() -> void:
 			_slash_dir = "up"
 			status_hint = ZenoI18n.pick("Uppercut up through the high board", "Uppercut ke atas menembus papan tinggi")
 		PATTERN_CROSS:
-			# Board faces the striking hand's shoulder, across the body.
+			# Board faces the striking hand's shoulder, across the body (yaw refined once placed).
 			local_rot_deg = Vector3(0.0, -side_sign * 22.0, 0.0)
 			_slash_dir = "right" if _active_hand == ZenoEnums.Hand.LEFT else "left"
 			status_hint = ZenoI18n.pick(
 				"Cross punch: LEFT hand across to the right" if _active_hand == ZenoEnums.Hand.LEFT else "Cross punch: RIGHT hand across to the left",
 				"Pukulan silang: tangan KIRI ke kanan" if _active_hand == ZenoEnums.Hand.LEFT else "Pukulan silang: tangan KANAN ke kiri"
 			)
+		PATTERN_REACH:
+			_slash_dir = "any"
+			status_hint = ZenoI18n.pick("Long jab: stretch your arm all the way out", "Jab jauh: julurkan lengan sampai lurus")
 		PATTERN_HIGH:
 			local_rot_deg = Vector3(-8.0, 0.0, 0.0)
 			_slash_dir = "any"
@@ -312,6 +381,11 @@ func _spawn_board() -> void:
 	var resolved := profile.resolve_obstacle_free_position(target, preset.target_radius_m)
 	_hit_pos_spec = _constrain_spot(resolved["position"], side_sign)
 	_prev_hit_pos_spec = _hit_pos_spec
+	if _pattern == PATTERN_CROSS:
+		# Turn the board toward the striking shoulder: deeper crosses get a steeper angle.
+		var sh := profile.get_shoulder_local(_active_hand)
+		var across_deg := rad_to_deg(atan2(absf(sh.x - _hit_pos_spec.x), maxf(0.10, _hit_pos_spec.z - sh.z)))
+		local_rot_deg.y = -side_sign * clampf(across_deg * 0.8, 20.0, 34.0)
 	_elapsed_s = 0.0
 	_nudge_s = 0.0
 	_soft_hint_s = 0.0
@@ -343,31 +417,33 @@ func _roll_spot(side_sign: float, spread: float, depth: Vector2) -> Vector3:
 	var y := 0.0
 	match _pattern:
 		PATTERN_CROSS:
-			x = -side_sign * _rng.randf_range(CROSS_X_MIN_M, lerpf(0.10, CROSS_X_MAX_M, spread))
+			x = -side_sign * _rng.randf_range(CROSS_X_MIN_M, lerpf(0.20, CROSS_X_MAX_M, spread))
 			y = _rng.randf_range(0.0, lerpf(0.10, 0.16, spread))
-			z *= 0.92
+		PATTERN_REACH:
+			x = side_sign * _rng.randf_range(0.08, lerpf(0.18, 0.26, spread))
+			y = _rng.randf_range(0.0, lerpf(0.10, 0.14, spread))
 		PATTERN_HIGH:
 			x = side_sign * _rng.randf_range(SIDE_MIDLINE_GAP_M, lerpf(0.12, 0.20, spread))
 			y = _rng.randf_range(STRIKE_Y_HIGH_MIN_M, lerpf(0.19, STRIKE_Y_HIGH_MAX_M, spread))
-			z *= 0.95
 		PATTERN_HOOK:
-			x = side_sign * _rng.randf_range(0.16, lerpf(0.20, 0.30, spread))
+			x = side_sign * _rng.randf_range(0.18, lerpf(0.24, SIDE_OUTER_LIMIT_M, spread))
 			y = _rng.randf_range(0.0, lerpf(0.08, 0.14, spread))
-			z *= 0.88
 		PATTERN_UPPERCUT:
 			x = side_sign * _rng.randf_range(0.07, lerpf(0.12, 0.20, spread))
 			y = _rng.randf_range(0.08, lerpf(0.12, STRIKE_Y_MAX_M, spread))
-			z *= 0.88
 		_:
-			x = side_sign * _rng.randf_range(0.07, lerpf(0.16, 0.26, spread))
+			x = side_sign * _rng.randf_range(0.06, lerpf(0.16, 0.26, spread))
 			y = _rng.randf_range(lerpf(0.02, STRIKE_Y_MIN_M, spread), lerpf(0.10, 0.16, spread))
 	return Vector3(x, y, z)
 
 ## Keep a (possibly obstacle-shifted) spot on the pattern's side, in its height band, and with the
-## palm inside the calibrated arm length from the striking hand's shoulder.
+## palm (at contact) inside the calibrated arm length from the striking hand's shoulder. Out-of-reach
+## boards come in a little; a Cross board also slides back toward the striking side, so it stays
+## across the body but never needs more than a full arm.
 func _constrain_spot(p: Vector3, side_sign: float) -> Vector3:
 	var out := p
-	if _pattern == PATTERN_CROSS:
+	var is_cross := _pattern == PATTERN_CROSS
+	if is_cross:
 		out.x = _clamp_to_side(out.x, -side_sign, CROSS_X_MIN_M, CROSS_X_MAX_M)
 	else:
 		out.x = _clamp_to_hand_side(out.x, side_sign)
@@ -378,11 +454,23 @@ func _constrain_spot(p: Vector3, side_sign: float) -> Vector3:
 	out.z = clampf(out.z, BOARD_Z_MIN_M, BOARD_Z_MAX_M)
 	var shoulder := profile.get_shoulder_local(_active_hand)
 	var limit := profile.get_arm_length_m(_active_hand) * ARM_REACH_LIMIT_FACTOR
-	for _i in range(12):
-		var palm := out - Vector3(0.0, 0.0, KNUCKLE_OFFSET_M)
-		if palm.distance_to(shoulder) <= limit or out.z <= BOARD_Z_MIN_M + 1e-4:
+	var palm_off := Vector3(0.0, 0.0, get_palm_to_board_m(_pattern))
+	for i in range(64):
+		if (out - palm_off).distance_to(shoulder) <= limit:
 			break
-		out.z = maxf(BOARD_Z_MIN_M, out.z - 0.02)
+		var can_pull_z := out.z > BOARD_Z_MIN_M + 1e-4
+		var prev := out
+		if can_pull_z and not (is_cross and i % 2 == 1):
+			out.z = maxf(BOARD_Z_MIN_M, out.z - 0.015)
+		elif is_cross:
+			out.x = -side_sign * maxf(CROSS_X_MIN_M, absf(out.x) - 0.01)
+		else:
+			out.x = _clamp_to_hand_side(move_toward(out.x, shoulder.x, 0.01), side_sign)
+		if out.is_equal_approx(prev):
+			if is_cross and can_pull_z:
+				out.z = maxf(BOARD_Z_MIN_M, out.z - 0.015)
+			else:
+				break
 	return out
 
 func _strike_board(hand: int, is_solid: bool) -> void:

@@ -52,7 +52,7 @@ static func board_smash_slash_alignment_ok(swing_delta_spec: Vector3, pattern: S
 		"hook", "cross":
 			var inward_sign := 1.0 if hand == ZenoEnums.Hand.LEFT else -1.0
 			return dir.x * inward_sign >= 0.25 or dir.z >= 0.35
-		"down", "front", "high":
+		"down", "front", "reach", "high":
 			return dir.y <= 0.35 or dir.z >= 0.25
 		_:
 			return true

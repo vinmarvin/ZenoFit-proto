@@ -71,7 +71,7 @@ Every exercise subclass inherits `MechanicBase` and reuses:
 
 ### 11-Exercise Inheritance Hierarchy
 - **Timed Rhythm-Flow Exercises (`7` direct `MechanicBase` subclasses, `30.0 s` / `45.0 s`):**
-  - `BoardSmashMechanic` (`board_smash/board_smash.gd`) — Seated bare-hand karate board breaking (`front`, `hook`, `uppercut`) with a swept `0.10 m` palm→knuckle strike segment shattering plain `KarateBoardProp` boards (no batons, no arrows).
+  - `BoardSmashMechanic` (`board_smash/board_smash.gd`) — Seated bare-hand karate board breaking (`front`, `reach`, `cross`, `high`, `hook`, `uppercut`) with a swept `0.10 m` palm→knuckle strike segment that must reach the board plane shattering plain `KarateBoardProp` boards (no batons, no arrows).
   - `WideSplitMechanic` (`wide_split/wide_split.gd`) — `0.45 s` chi gather at `ChiOrbProp` (`mechanics/chi_orb_prop.gd`, `orb_of_chi.glb`, particles when full) + `20°` scapular split shattering twin plain-wood `KarateBoardProp`; drives cup/fist hand poses via `get_hand_pose_override()`.
   - `SkyReachMechanic` (`sky_reach/sky_reach.gd`) — Lift & Release Sky Lantern (low scoop above the desk zone -> lift to an overhead sky ring at `75°` arm elevation, gaze `<= 72°` -> `0.40 s` hold).
   - `OrbitFlowMechanic` (`orbit_flow/orbit_flow.gd`) — Tilted `25°` Zen table plane mirrored shoulder circles with on-ring sparks, a nitrided-steel `Handpan.glb` under each ring (`HandpanProp`: 8 tone fields at their measured angles glow through a soft emission mask and play `handpan_0..7` when stroked, light up with progress; right pan a geometric mirror; rings spaced so the pans never touch; 12-bead progress ring only as fallback), signed-angle anti-cheat & cadence band.

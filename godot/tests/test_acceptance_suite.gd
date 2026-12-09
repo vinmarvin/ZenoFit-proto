@@ -297,6 +297,11 @@ func test_ex01_board_smash() -> void:
 	_bs_frame(bp, 0.5, lap, lap, 0.0)
 	var static_ok := bp._active_board != null and bp._hit_pos_spec.is_equal_approx(spot)
 	var armed_after_pullback := bp.is_hand_armed(bp._active_hand)
+	# A fast punch that stops 15 cm short of the board is not a contact yet: no break and no penalty.
+	var short_palm := spot - Vector3(0.0, 0.0, 0.25)
+	_bs_frame(bp, 0.016, lap, short_palm, 1.6)
+	var short_ignored := bp._active_board != null and bp._tracker().hits == 0 and bp.is_hand_armed(bp._active_hand)
+	_bs_frame(bp, 0.016, lap, lap, 0.0)
 	var near := spot - Vector3(0.0, 0.0, 0.25)
 	var contact := spot - Vector3(0.0, 0.0, ZenoGeometry.HAND_STRIKE_REACH_M)
 	_bs_frame(bp, 0.016, near, contact, 0.20)
@@ -308,7 +313,29 @@ func test_ex01_board_smash() -> void:
 	var punch_ok := bp._active_board == null and bp._tracker().hits == 1
 	bp.clear_arena()
 	arena_p.free()
+
+	# Cross boards: a punch that stays on the striking hand's own side does not count; once the
+	# knuckles cross the body midline it breaks the board.
+	var arena_c := Node3D.new()
+	var bc := BoardSmashMechanic.new()
+	bc.setup(ZenoEnums.ExerciseId.BOARD_SMASH, ComfortProfile.create_default(), BodyFrame.new(), DifficultyPreset.create_for_tier(ZenoEnums.DifficultyTier.STANDARD), ZenoEnums.HandMode.BOTH_HANDS, arena_c)
+	_bs_frame(bc, 0.25, lap, lap, 0.0)
+	var c_side := -1.0 if bc._active_hand == ZenoEnums.Hand.LEFT else 1.0
+	bc._pattern = BoardSmashMechanic.PATTERN_CROSS
+	bc._hit_pos_spec = Vector3(-c_side * BoardSmashMechanic.CROSS_X_MIN_M, 0.06, 0.55)
+	_bs_frame(bc, 0.016, lap, lap, 0.0)
+	var c_target := bc._hit_pos_spec
+	_bs_frame(bc, 0.016, Vector3(c_side * 0.08, 0.06, 0.20), Vector3(c_side * 0.08, 0.06, c_target.z - 0.10), 1.6)
+	var uncrossed_ignored := bc._active_board != null and bc._tracker().hits == 0 and bc.is_hand_armed(bc._active_hand)
+	_bs_frame(bc, 0.016, lap, lap, 0.0)
+	_bs_frame(bc, 0.016, Vector3(c_side * 0.10, 0.06, 0.20), Vector3(-c_side * 0.04, 0.06, c_target.z - 0.10), 1.6)
+	var crossed_ok := bc._active_board == null and bc._tracker().hits == 1
+	bc.clear_arena()
+	arena_c.free()
+
 	_assert_true("EX-01-STATIC", static_ok and armed_after_pullback, "Board Smash boards stay still at their strike spot (they never travel into the hand)")
+	_assert_true("EX-01-REACH", short_ignored, "A fast punch that stops short of the board does not break it (the knuckles must reach the board) and costs nothing")
+	_assert_true("EX-01-REACH", uncrossed_ignored and crossed_ok, "A Cross board only breaks once the knuckles cross the body midline")
 	_assert_true("EX-01-PUNCH", slow_rejected, "A slow push into the board does not break it and disarms that hand")
 	_assert_true("EX-01-PUNCH", parked_rejected and punch_ok, "A hand left at the board must pull back; pulling back and punching at speed breaks it")
 
@@ -987,7 +1014,10 @@ func test_exercise_tuning_v11() -> void:
 	var height_ok := true
 	var reach_ok := true
 	var seen := {}
-	for _i in range(120):
+	var front_palm_min := 9.0
+	var reach_palm_max := 0.0
+	var cross_x_max := 0.0
+	for _i in range(160):
 		bs._spawn_board()
 		var sign := -1.0 if bs._active_hand == ZenoEnums.Hand.LEFT else 1.0
 		var hp := bs._hit_pos_spec
@@ -999,16 +1029,29 @@ func test_exercise_tuning_v11() -> void:
 			side_ok = side_ok and hp.x * sign >= BoardSmashMechanic.SIDE_MIDLINE_GAP_M - 1e-4
 		var y_max := BoardSmashMechanic.STRIKE_Y_HIGH_MAX_M if pat == BoardSmashMechanic.PATTERN_HIGH else BoardSmashMechanic.STRIKE_Y_MAX_M
 		height_ok = height_ok and hp.y >= BoardSmashMechanic.STRIKE_Y_MIN_M - 1e-4 and hp.y <= y_max + 1e-4
-		var palm := hp - Vector3(0.0, 0.0, BoardSmashMechanic.KNUCKLE_OFFSET_M)
-		reach_ok = reach_ok and hp.z <= bs.get_board_depth_range(bs._active_hand).y + 1e-4 and hp.z >= BoardSmashMechanic.BOARD_Z_MIN_M - 1e-4 \
+		var palm := hp - Vector3(0.0, 0.0, BoardSmashMechanic.get_palm_to_board_m(pat))
+		reach_ok = reach_ok and hp.z <= bs.get_board_depth_range(bs._active_hand, pat).y + 1e-4 and hp.z >= BoardSmashMechanic.BOARD_Z_MIN_M - 1e-4 \
 			and palm.distance_to(prof.get_shoulder_local(bs._active_hand)) <= prof.get_arm_length_m(bs._active_hand) + 1e-3
+		if pat == BoardSmashMechanic.PATTERN_FRONT:
+			front_palm_min = minf(front_palm_min, palm.z)
+		elif pat == BoardSmashMechanic.PATTERN_REACH:
+			reach_palm_max = maxf(reach_palm_max, palm.z)
+		elif pat == BoardSmashMechanic.PATTERN_CROSS:
+			cross_x_max = maxf(cross_x_max, -hp.x * sign)
 		bs._retire_node(bs._active_board)
 		bs._active_board = null
 	var depth := bs.get_board_depth_range(ZenoEnums.Hand.RIGHT)
-	_assert_true("EX-01", side_ok, "Cross boards sit across the body midline; Straight/High/Hook/Uppercut boards stay on their hand's side")
+	var rf := prof.get_reach_forward_m(ZenoEnums.Hand.RIGHT)
+	_assert_true("EX-01", side_ok, "Cross boards sit across the body midline; Straight/Long Jab/High/Hook/Uppercut boards stay on their hand's side")
 	_assert_true("EX-01", height_ok, "Board heights stay in band (chest band, High up to chin height; no overhead / desk-level boards)")
-	_assert_true("EX-01", reach_ok and depth.y - depth.x >= 0.05, "Board depth is re-rolled inside calibrated reach (k - 0.15 .. k) with the palm within arm length")
-	_assert_true("EX-01", seen.size() == 5, "Standard mixes all 5 strikes: Straight, Cross, High, Hook, Uppercut")
+	_assert_true("EX-01", reach_ok and depth.y - depth.x >= 0.05, "Board depth is re-rolled per pattern inside calibrated reach with the palm (at contact) within arm length")
+	_assert_true(
+		"EX-01-REACH",
+		front_palm_min >= rf * (std.reach_factor_k - BoardSmashMechanic.REACH_BAND_K) - 1e-3 and reach_palm_max >= rf * 0.80 \
+			and reach_palm_max <= rf * ComfortProfile.MAX_REACH_FACTOR_K + 1e-3 and cross_x_max >= 0.20,
+		"Boards need a real reach: Straight palm >= %.2f m, Long Jab out to %.2f m (<= 0.85 rf), Cross up to %.2f m across the midline" % [front_palm_min, reach_palm_max, cross_x_max]
+	)
+	_assert_true("EX-01", seen.size() == 6, "Standard mixes all 6 strikes: Straight, Long Jab, Cross, High, Hook, Uppercut")
 	bs.clear_arena()
 	var gentle_bs := BoardSmashMechanic.new()
 	gentle_bs.setup(ZenoEnums.ExerciseId.BOARD_SMASH, prof, bf, DifficultyPreset.create_for_tier(ZenoEnums.DifficultyTier.GENTLE), ZenoEnums.HandMode.BOTH_HANDS, arena)
@@ -1016,10 +1059,10 @@ func test_exercise_tuning_v11() -> void:
 	for _g in range(60):
 		gentle_bs._spawn_board()
 		var gp := gentle_bs.get_active_pattern()
-		gentle_ok = gentle_ok and (gp == BoardSmashMechanic.PATTERN_FRONT or gp == BoardSmashMechanic.PATTERN_CROSS or gp == BoardSmashMechanic.PATTERN_HIGH)
+		gentle_ok = gentle_ok and (gp == BoardSmashMechanic.PATTERN_FRONT or gp == BoardSmashMechanic.PATTERN_CROSS or gp == BoardSmashMechanic.PATTERN_REACH or gp == BoardSmashMechanic.PATTERN_HIGH)
 		gentle_bs._retire_node(gentle_bs._active_board)
 		gentle_bs._active_board = null
-	_assert_true("EX-01", gentle_ok and gentle_bs.get_min_punch_speed_mps() < bs.get_min_punch_speed_mps(), "Gentle uses only Straight / Cross / High boards and a lower punch-speed threshold")
+	_assert_true("EX-01", gentle_ok and gentle_bs.get_min_punch_speed_mps() < bs.get_min_punch_speed_mps(), "Gentle uses only Straight / Cross / Long Jab / High boards and a lower punch-speed threshold")
 	gentle_bs.clear_arena()
 	# Torso Twist / Horizon Gaze: deeper rotation targets.
 	var tt := TorsoTwistMechanic.new()
