@@ -28,7 +28,7 @@ All gameplay math is authored in **left-handed** chest-relative **SpecSpace** (`
   1. `BodyFrame` is rebuilt **ONLY** on:
      - Boot / initial valid XR camera pose (`_has_initial_xr_pose` first non-zero frame),
      - Explicit `SEAT_ANCHOR` step during `CALIBRATION`,
-     - OpenXR `pose_recentered` / user `"Recenter"` action (`_recenter_seated_view`).
+     - OpenXR `pose_recentered` / user `"Recenter"` action (`_recenter_seated_view`): the `Recenter` button on `Main Menu` / `Settings`, or a thumbstick click (`primary_click`) on either controller while on `MAIN_MENU` only (ignored in every other state).
   2. Never derive `origin_spec.y` from camera look-vector Y or pitch angle, and never re-anchor `BodyFrame` per frame during gameplay or menu browsing. Thus looking up (`+42°`) or down (`-42°`) keeps the room, UI panels, Zeno, and exercise targets 100% stationary (`distance == 0.0 m` verified in `STATIONARY-BODYFRAME` test).
   3. Never translate, rotate, or scale `XROrigin3D` during gameplay.
 

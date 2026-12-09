@@ -813,6 +813,11 @@ func _on_xr_button_pressed(action_name: String, hand: int) -> void:
 			GameFlow.close_mode_select()
 		elif GameFlow.current_state != ZenoEnums.AppState.MAIN_MENU:
 			GameFlow.return_to_main_menu()
+	elif action_name == "primary_click":
+		# Thumbstick click = View Recenter shortcut, ONLY on the Main Menu (before a workout starts).
+		# Every other state ignores it, so a stray stick press never re-anchors BodyFrame mid-session.
+		if GameFlow.current_state == ZenoEnums.AppState.MAIN_MENU:
+			_recenter_seated_view()
 
 func _on_tracking_origin_recentered() -> void:
 	_rebuild_body_frame_from_camera()
