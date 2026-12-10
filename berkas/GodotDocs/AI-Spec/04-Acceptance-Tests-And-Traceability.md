@@ -18,7 +18,7 @@ Run headless without OpenXR hardware before committing any change to `godot/`:
 godot --headless --xr-mode off --path /home/ramirez/XR-FP/godot -s res://tests/run_acceptance_tests.gd
 ```
 
-Expected exit code: **`0`**, summary **`TOTAL PASSED: 255 | TOTAL FAILED: 0`**, with zero GDScript compile errors and zero leaked `ObjectDB` instances.
+Expected exit code: **`0`**, summary **`TOTAL PASSED: 256 | TOTAL FAILED: 0`**, with zero GDScript compile errors and zero leaked `ObjectDB` instances.
 
 To verify `main.tscn` and all autoload singletons boot cleanly in Desktop Simulator mode:
 
@@ -28,7 +28,7 @@ godot --headless --xr-mode off --path /home/ramirez/XR-FP/godot --quit-after 2
 
 ---
 
-## 2. Acceptance Suite Breakdown (`255` Assertions across `31` Test Groups)
+## 2. Acceptance Suite Breakdown (`256` Assertions across `32` Test Groups)
 
 | Test Function (`ZenoAcceptanceSuite`) | Test ID(s) | Assertions | What It Verifies |
 | :--- | :--- | :---: | :--- |
@@ -64,4 +64,5 @@ godot --headless --xr-mode off --path /home/ramirez/XR-FP/godot --quit-after 2
 | `test_zeno_voice_clips` | `ZENO-VOICE-ASSETS` | 1 | Each exercise instruction and reaction loads as a short, credited, nonlooping OGG clip. |
 | `test_board_smash_practice` and `test_ex03_sky_reach` additions | `BOARD-HINTS`, `SKY-HOLD-FEEDBACK` | 2 | Hand-specific correction and wobble, hold ring fill and retry cue, and preserved lantern on interruption. |
 | `test_tracking_recovery` | `TRACKING-RECOVERY` | 2 | The pause names the missing controller, gates resume, and cancels a recovery countdown on renewed loss while preserving the timer. |
-| **Total** | | **255** | **All passing (`TOTAL FAILED: 0`)** |
+| `test_shader_warmup` | `SHADER-WARMUP` | 1 | `ZenoShaderWarmup` builds all `22` exercise setups (11 practice demos incl. ghost-hand guide / Board Smash practice, then 11 round setups) one per step: every `GeometryInstance3D` is shown and pinned (`top_level`) onto the off-screen speck, GLB `Light3D` / `Camera3D` nodes are removed, the materials are kept in the session cache, and `DojoEnvironmentLoader` keeps loaded GLB `PackedScene`s cached (`_scene_cache`). |
+| **Total** | | **256** | **All passing (`TOTAL FAILED: 0`)** |

@@ -9,6 +9,10 @@ signal tracking_origin_recentered()
 ## OpenXR session left the FOCUSED state (system menu / overlay took input focus).
 signal app_focus_lost()
 
+## True once the OpenXR session has reached FOCUSED at least once (the XR viewport is actually
+## rendering). Before that, frames are not drawn, so nothing (e.g. shader warm-up) can compile.
+var xr_session_focused: bool = false
+
 var xr_interface: XRInterface = null
 var is_xr_active: bool = false
 var passthrough_enabled: bool = false
@@ -110,6 +114,8 @@ func initialize_platform() -> bool:
 			xr_interface.connect("session_loss_pending", _on_openxr_focus_lost)
 		if xr_interface.has_signal("session_begun") and not xr_interface.is_connected("session_begun", _on_openxr_session_begun):
 			xr_interface.connect("session_begun", _on_openxr_session_begun)
+		if xr_interface.has_signal("session_focussed") and not xr_interface.is_connected("session_focussed", _on_openxr_session_focused):
+			xr_interface.connect("session_focussed", _on_openxr_session_focused)
 		if xr_interface.has_signal("refresh_rate_changed") and not xr_interface.is_connected("refresh_rate_changed", _on_openxr_refresh_rate_changed):
 			xr_interface.connect("refresh_rate_changed", _on_openxr_refresh_rate_changed)
 		_apply_openxr_refresh_rate()
@@ -678,6 +684,15 @@ func _on_openxr_focus_lost() -> void:
 
 func _on_openxr_session_begun() -> void:
 	_apply_openxr_refresh_rate()
+
+func _on_openxr_session_focused() -> void:
+	if not xr_session_focused:
+		print("[Platform] OpenXR session focused: XR frames are rendering.")
+	xr_session_focused = true
+
+## Desktop renders from the first frame; XR only once the session has been focused.
+func is_rendering_ready() -> bool:
+	return not is_xr_active or xr_session_focused
 
 func _on_openxr_refresh_rate_changed(refresh_rate: float) -> void:
 	if refresh_rate > 1.0:

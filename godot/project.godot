@@ -49,4 +49,6 @@ openxr/reference_space=1
 openxr/environment_blend_mode=0
 openxr/foveation_level=2
 openxr/foveation_dynamic=true
+openxr/extensions/hand_tracking=false
+openxr/extensions/spatial_container/enabled=false
 shaders/enabled=true

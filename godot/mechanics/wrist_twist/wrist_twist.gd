@@ -19,6 +19,9 @@ const DIAL_RIGHT_COL := Color(0.95, 0.68, 0.28)
 const MARKER_GOLD := Color(0.96, 0.82, 0.36)
 const MARKER_DONE := Color(0.45, 0.95, 0.62)
 const HOLD_REQUIRED_S: float = 0.15
+## Side offset of each hand's home / anchor from the midline (hands 0.56 m apart, a little wider
+## than the shoulders) so the two open fans never crowd each other.
+const HAND_X_M: float = 0.28
 const FAN_SNAP_SFX: String = "fan_snap"
 ## Fan opening while seeking the target (fraction of full open); full open once locked.
 const FAN_SEEK_OPEN_MAX: float = 0.78
@@ -41,12 +44,12 @@ enum PracticeCorrection { NONE, FARTHER, EASE_BACK, REVERSE, RETURN_TO_ARROW }
 
 var _left_dial: Dictionary = {}
 var _right_dial: Dictionary = {}
-var _anchor_l: Vector3 = Vector3(-0.22, -0.02, 0.42)
-var _anchor_r: Vector3 = Vector3(0.22, -0.02, 0.42)
-var _home_l: Vector3 = Vector3(-0.22, -0.02, 0.42)
-var _home_r: Vector3 = Vector3(0.22, -0.02, 0.42)
-var _rep_anchor_l: Vector3 = Vector3(-0.22, -0.02, 0.42)
-var _rep_anchor_r: Vector3 = Vector3(0.22, -0.02, 0.42)
+var _anchor_l: Vector3 = Vector3(-HAND_X_M, -0.02, 0.42)
+var _anchor_r: Vector3 = Vector3(HAND_X_M, -0.02, 0.42)
+var _home_l: Vector3 = Vector3(-HAND_X_M, -0.02, 0.42)
+var _home_r: Vector3 = Vector3(HAND_X_M, -0.02, 0.42)
+var _rep_anchor_l: Vector3 = Vector3(-HAND_X_M, -0.02, 0.42)
+var _rep_anchor_r: Vector3 = Vector3(HAND_X_M, -0.02, 0.42)
 var _needs_rep_anchor: bool = true
 var _target_sign: float = 1.0
 var _hold_l: float = 0.0
@@ -65,8 +68,8 @@ func _update_anchor_positions() -> void:
 	# Forearms forward at ~75% of the calibrated forward reach, dials kept out of the desk zone.
 	var rf := minf(profile.left_reach_forward_m, profile.right_reach_forward_m)
 	var z_pos := clampf(rf * 0.75 + get_target_distance_offset_m(), 0.30, 0.70)
-	_home_l = profile.clear_desk_zone(Vector3(-0.22, -0.02, z_pos), false)
-	_home_r = profile.clear_desk_zone(Vector3(0.22, -0.02, z_pos), false)
+	_home_l = profile.clear_desk_zone(Vector3(-HAND_X_M, -0.02, z_pos), false)
+	_home_r = profile.clear_desk_zone(Vector3(HAND_X_M, -0.02, z_pos), false)
 	_anchor_l = _home_l
 	_anchor_r = _home_r
 	_needs_rep_anchor = true

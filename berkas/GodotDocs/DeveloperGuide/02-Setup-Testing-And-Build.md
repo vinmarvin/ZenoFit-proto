@@ -65,7 +65,7 @@ Desktop Simulator, headless acceptance tests, and Android APK export/sideloading
 ### Step A — Refresh the Class Cache (Fresh Clones / New Scripts)
 Always run `--import` once on a fresh checkout or after pulling commits that add new `class_name` scripts so `godot/.godot/global_script_class_cache.cfg` stays current.
 
-### Step B — Run the 255-Assertion Acceptance Suite & Boot Check
+### Step B — Run the 256-Assertion Acceptance Suite & Boot Check
 
 #### Linux
 ```bash
@@ -90,7 +90,7 @@ godot --headless --xr-mode off --path godot --quit-after 2
 
 Expected test summary (exit code `0`, zero parse errors, zero ObjectDB leaks):
 ```text
-TOTAL PASSED: 255 | TOTAL FAILED: 0
+TOTAL PASSED: 256 | TOTAL FAILED: 0
 ```
 
 > **Sandbox Note:** If `user://` cannot be written inside an isolated terminal sandbox, `SaveService` automatically falls back to `/tmp/zenofit_userdata/` without failing persistence.
@@ -209,6 +209,7 @@ If you are on the maintainer Linux setup that already has the gitignored `.andro
 
 ### Step 5.5 — Device Logs, Clean Reinstall & Linux Desktop Export
 - **View runtime logs from headset:** `adb logcat -s godot`
+- **Frame drops & shader warm-up (logcat only):** `adb logcat -s godot | grep -E "Hitch|Warmup"` lists every frame slower than `40 ms` (`HITCH_LOG_MS` in `main.gd`) with the screen and exercise it happened on, plus when the boot shader warm-up started (after the headset is worn) and how long it took.
 - **Reach play-test diagnostics (logcat only, never shown in VR):** `adb logcat -s godot | grep "\[Reach\]"` prints `ReachDiagnostics` lines: the calibrated profile after calibration and at each round start (shoulder height/forward, arm & overhead reach, desk top/edge, `(default)` when uncalibrated), a target snapshot every `4 s` (`z` range, max arm elevation, max reach % of arm length, `deskZone` count), and a per-hand summary when the round leaves `ROUND_PLAY` (max reach %, max elevation, nearest `z`, % of frames inside the desk zone).
 - **Clean reinstall (clears cached permissions/APK signature mismatch):** `adb uninstall com.zenofit.app`
 - **Standalone Linux Desktop Binary (`preset.2`):**

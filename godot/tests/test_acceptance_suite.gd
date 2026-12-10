@@ -63,6 +63,7 @@ func run_all(host_root: Node = null) -> Dictionary:
 	test_gameplay_sfx_samples()
 	test_reach_scaling_and_desk_zone()
 	test_endless_mode_and_zero_scoring()
+	test_shader_warmup(host_root)
 	ZenoI18n.set_language(ZenoI18n.LANG_EN)
 
 	return {
@@ -2166,3 +2167,58 @@ func _swords_ok(m: DirectionalTwoSetMechanic, wood: int) -> bool:
 		if not has_ghost:
 			return false
 	return true
+
+static func _make_mechanic(id: int) -> MechanicBase:
+	match id:
+		ZenoEnums.ExerciseId.BOARD_SMASH: return BoardSmashMechanic.new()
+		ZenoEnums.ExerciseId.WIDE_SPLIT: return WideSplitMechanic.new()
+		ZenoEnums.ExerciseId.SKY_REACH: return SkyReachMechanic.new()
+		ZenoEnums.ExerciseId.ORBIT_FLOW: return OrbitFlowMechanic.new()
+		ZenoEnums.ExerciseId.WRIST_TWIST: return WristTwistMechanic.new()
+		ZenoEnums.ExerciseId.TORSO_TWIST: return TorsoTwistMechanic.new()
+		ZenoEnums.ExerciseId.HORIZON_GAZE: return HorizonGazeMechanic.new()
+		ZenoEnums.ExerciseId.SHOULDER_PRESS: return ShoulderPressMechanic.new()
+		ZenoEnums.ExerciseId.BICEP_CURL: return BicepCurlMechanic.new()
+		ZenoEnums.ExerciseId.ARM_CIRCLES: return ArmCirclesMechanic.new()
+		_: return LateralRaiseMechanic.new()
+
+## Boot shader warm-up: every exercise's demo + round build is pinned onto the off-screen speck
+## (all meshes shown, no lights / cameras), its materials are kept for the session, and GLB
+## scenes stay cached so a later demo neither re-parses models nor recompiles shaders.
+func test_shader_warmup(host_root: Node = null) -> void:
+	var holder := Node3D.new()
+	if host_root != null:
+		host_root.add_child(holder)
+	var warm := ZenoShaderWarmup.new()
+	holder.add_child(warm)
+	warm.set_process(false)
+	var ids := SessionDraw.get_all_exercises()
+	warm.start(_make_mechanic, ids, ComfortProfile.create_default(), BodyFrame.new(),
+		DifficultyPreset.create_for_tier(ZenoEnums.DifficultyTier.STANDARD))
+	warm.set_process(false)
+	var pinned_ok := true
+	var steps := 0
+	var before := ZenoShaderWarmup.kept_material_count()
+	for practice in [true, false]:
+		for id in ids:
+			warm._build_step(int(id), practice)
+			var root := warm._step_root
+			for n in root.find_children("*", "GeometryInstance3D", true, false):
+				var g := n as GeometryInstance3D
+				if not g.top_level or not g.is_visible_in_tree() or g.transform.origin.distance_to(warm.global_transform.origin) > 0.0001:
+					pinned_ok = false
+			if not root.find_children("*", "Light3D", true, false).is_empty() or not root.find_children("*", "Camera3D", true, false).is_empty():
+				pinned_ok = false
+			warm._collect_materials(root)
+			warm.remove_child(root)
+			root.free()
+			warm._step_root = null
+			steps += 1
+	var kept := ZenoShaderWarmup.kept_material_count() - before
+	DojoEnvironmentLoader.load_glb_scene("res://assets/Handpan.glb").free()
+	var cached := DojoEnvironmentLoader._scene_cache.has("res://assets/Handpan.glb")
+	_assert_true("SHADER-WARMUP", pinned_ok and steps == ids.size() * 2 and kept >= ids.size() and cached,
+		"Boot warm-up builds all %d exercise demo + round setups on the speck (meshes shown, no lights/cameras), keeps %d materials alive, and GLB scenes stay cached" % [steps, kept])
+	ZenoShaderWarmup.release_kept_materials()
+	DojoEnvironmentLoader._scene_cache.clear()
+	holder.free()
