@@ -140,6 +140,35 @@ func _attach_hand_cue_rim(accent_color: Color) -> void:
 		bar.position = edge[2]
 		intact_node.add_child(bar)
 
+## Centre target ring on both faces of the intact board: Board Smash only breaks on a centre hit.
+## Same emissive StandardMaterial3D features as the accent rim, so no extra shader variant.
+func attach_center_target(radius_m: float) -> void:
+	if intact_node == null:
+		return
+	for old_ring in intact_node.find_children("CenterTarget*", "", false, false):
+		old_ring.free()
+	var ring_mat := StandardMaterial3D.new()
+	ring_mat.albedo_color = board_accent_color
+	ring_mat.emission_enabled = true
+	ring_mat.emission = board_accent_color
+	ring_mat.emission_energy_multiplier = 0.85
+	ring_mat.roughness = 0.3
+	var torus := TorusMesh.new()
+	torus.inner_radius = maxf(0.02, radius_m - 0.007)
+	torus.outer_radius = radius_m + 0.003
+	torus.rings = 32
+	torus.ring_segments = 6
+	for face in [["CenterTargetFront", 0.0105], ["CenterTargetBack", -0.0105]]:
+		var ring := MeshInstance3D.new()
+		ring.name = face[0]
+		ring.mesh = torus
+		ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		ring.material_override = ring_mat
+		ring.rotation_degrees = Vector3(90.0, 0.0, 0.0) # torus lies in XZ; turn it onto the board face (XY)
+		ring.position = Vector3(0.0, 0.0, float(face[1]))
+		ring.scale = Vector3(1.0, 0.35, 1.0) # flatten the tube so it sits on the face
+		intact_node.add_child(ring)
+
 func _attach_slash_indicator(slash_dir: String) -> void:
 	if intact_node == null or slash_dir.is_empty() or slash_dir == "none":
 		chevron_node = null

@@ -246,6 +246,23 @@ static func make_pill_badge(text: String, bg: Color = Color(0.14, 0.22, 0.18, 0.
 	p.add_child(lbl)
 	return p
 
+## Small Easy / Medium / Hard chip (teal / amber / coral) for exercise cards.
+static func make_difficulty_badge(level: int, font_size: int = 13) -> PanelContainer:
+	var col := COL_ACCENT_TEAL
+	if level == ZenoEnums.ExerciseDifficulty.MEDIUM:
+		col = Color(0.95, 0.76, 0.38)
+	elif level == ZenoEnums.ExerciseDifficulty.HARD:
+		col = Color(0.95, 0.52, 0.42)
+	var badge := make_pill_badge(ZenoEnums.get_exercise_difficulty_name(level), Color(col.r * 0.22, col.g * 0.22, col.b * 0.22, 0.92), col)
+	var lbl := badge.get_child(0) as Label
+	lbl.add_theme_font_size_override("font_size", font_size)
+	var sb := badge.get_theme_stylebox("panel") as StyleBoxFlat
+	sb.content_margin_left = 10
+	sb.content_margin_right = 10
+	sb.content_margin_top = 2
+	sb.content_margin_bottom = 2
+	return badge
+
 static func make_metric_tile(eyebrow: String, value_text: String, sub_text: String = "") -> PanelContainer:
 	var card := make_card_panel(COL_CARD_BG, COL_CARD_BORDER, 16, 12)
 	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -322,6 +339,8 @@ static func _build_button(
 	b.add_theme_stylebox_override("hover", hover)
 	b.add_theme_stylebox_override("pressed", pressed_sb)
 	b.add_theme_stylebox_override("focus", hover)
+	b.add_theme_stylebox_override("disabled", normal)
+	b.add_theme_color_override("font_disabled_color", text_col)
 	b.pressed.connect(callback)
 	return b
 

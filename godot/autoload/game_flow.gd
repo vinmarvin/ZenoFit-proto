@@ -46,8 +46,23 @@ var settings: Dictionary = {
 	"target_distance_offset_m": 0.0,
 	"board_smash_practice_completed": false,
 	"completed_exercise_practices": {},
-	"display_refresh_hz": 72
+	"display_refresh_hz": 72,
+	"body_weight_kg": 0
 }
+
+# Body weight (kg) for the calorie estimate. 0 in settings = not entered yet.
+const BODY_WEIGHT_MIN_KG: int = 30
+const BODY_WEIGHT_MAX_KG: int = 200
+const BODY_WEIGHT_FALLBACK_KG: float = 65.0
+const WEIGHT_INPUT_MAX_DIGITS: int = 3
+var weight_input_buffer: String = ""
+var weight_input_error: bool = false
+var weight_input_destination: int = ZenoEnums.AppState.MAIN_MENU
+var weight_input_return_state: int = ZenoEnums.AppState.MAIN_MENU
+
+# Today's activity not yet written to disk (flushed when a round / practice ends).
+var _pending_active_s: float = 0.0
+var _pending_kcal: float = 0.0
 
 # Active session & UI flow state
 var selected_exercise_id: int = ZenoEnums.ExerciseId.BOARD_SMASH
@@ -265,6 +280,103 @@ func on_calibration_finished(
 # Session & Round Lifecycle
 # ==============================================================================
 
+# ==============================================================================
+# Body weight & daily activity (calorie estimate)
+# ==============================================================================
+func has_body_weight() -> bool:
+	return int(settings.get("body_weight_kg", 0)) >= BODY_WEIGHT_MIN_KG
+
+func get_body_weight_kg() -> float:
+	return float(settings.get("body_weight_kg", 0)) if has_body_weight() else BODY_WEIGHT_FALLBACK_KG
+
+func set_body_weight_kg(kg: int) -> bool:
+	if kg < BODY_WEIGHT_MIN_KG or kg > BODY_WEIGHT_MAX_KG:
+		return false
+	settings["body_weight_kg"] = kg
+	_get_save_service().save_settings(settings)
+	return true
+
+## Main Menu buttons: ask for body weight once before the first Quick Break / Library visit.
+func request_quick_break_from_menu() -> void:
+	if not has_body_weight():
+		open_weight_input(ZenoEnums.AppState.MODE_SELECT, ZenoEnums.AppState.MAIN_MENU)
+		return
+	open_mode_select_for_quick_break()
+
+func request_exercise_library_from_menu() -> void:
+	if not has_body_weight():
+		open_weight_input(ZenoEnums.AppState.EXERCISE_SELECT, ZenoEnums.AppState.MAIN_MENU)
+		return
+	open_exercise_select(ZenoEnums.ExerciseCategory.ALL)
+
+func open_weight_input(destination: int, return_state: int) -> void:
+	weight_input_destination = destination
+	weight_input_return_state = return_state
+	weight_input_buffer = str(int(settings.get("body_weight_kg", 0))) if has_body_weight() else ""
+	weight_input_error = false
+	_transition_to(ZenoEnums.AppState.WEIGHT_INPUT)
+
+func weight_input_press_digit(digit: int) -> void:
+	if digit < 0 or digit > 9 or weight_input_buffer.length() >= WEIGHT_INPUT_MAX_DIGITS:
+		return
+	if weight_input_buffer.is_empty() and digit == 0:
+		return
+	weight_input_buffer += str(digit)
+	weight_input_error = false
+
+func weight_input_backspace() -> void:
+	if not weight_input_buffer.is_empty():
+		weight_input_buffer = weight_input_buffer.substr(0, weight_input_buffer.length() - 1)
+	weight_input_error = false
+
+## Saves the typed weight and continues to the screen the player was heading to.
+func confirm_weight_input() -> bool:
+	if weight_input_buffer.is_empty() or not set_body_weight_kg(int(weight_input_buffer)):
+		weight_input_error = true
+		return false
+	weight_input_error = false
+	match weight_input_destination:
+		ZenoEnums.AppState.MODE_SELECT:
+			open_mode_select_for_quick_break()
+		ZenoEnums.AppState.EXERCISE_SELECT:
+			open_exercise_select(ZenoEnums.ExerciseCategory.ALL)
+		ZenoEnums.AppState.SETTINGS:
+			_transition_to(ZenoEnums.AppState.SETTINGS)
+		_:
+			_transition_to(ZenoEnums.AppState.MAIN_MENU)
+	return true
+
+func cancel_weight_input() -> void:
+	weight_input_error = false
+	if weight_input_return_state == ZenoEnums.AppState.SETTINGS:
+		_transition_to(ZenoEnums.AppState.SETTINGS)
+	else:
+		_transition_to(ZenoEnums.AppState.MAIN_MENU)
+
+## kcal = MET x 3.5 x weight(kg) / 200 per minute (ACSM equation).
+static func estimate_kcal(met: float, weight_kg: float, seconds: float) -> float:
+	return met * 3.5 * weight_kg / 200.0 * (seconds / 60.0)
+
+func _accumulate_activity(dt: float, exercise_id: int) -> void:
+	_pending_active_s += dt
+	_pending_kcal += estimate_kcal(ZenoEnums.get_exercise_met(exercise_id), get_body_weight_kg(), dt)
+
+func _flush_daily_activity(sessions_finished: int = 0) -> void:
+	if _pending_active_s <= 0.0 and sessions_finished <= 0:
+		return
+	_get_save_service().add_daily_activity(_pending_active_s, _pending_kcal, sessions_finished)
+	_pending_active_s = 0.0
+	_pending_kcal = 0.0
+
+## Today's sessions / minutes / kcal, including time not yet flushed to disk.
+func get_today_activity() -> Dictionary:
+	var day := _get_save_service().get_daily_activity()
+	if _pending_active_s > 0.0:
+		var saved_s := float(day["minutes"]) * 60.0
+		day["minutes"] = int(floor((saved_s + _pending_active_s) / 60.0))
+		day["kcal"] = int(round(float(day["kcal"]) + _pending_kcal))
+	return day
+
 func open_mode_select_for_quick_break() -> void:
 	is_quick_break_mode = true
 	mode_select_return_state = ZenoEnums.AppState.MAIN_MENU
@@ -422,6 +534,7 @@ func advance_round_timer(dt: float) -> void:
 		return
 
 	if current_state == ZenoEnums.AppState.EXERCISE_PRACTICE:
+		_accumulate_activity(dt, practice_exercise_id)
 		if practice_feedback_remaining_s > 0.0:
 			practice_feedback_remaining_s = maxf(0.0, practice_feedback_remaining_s - dt)
 			if practice_feedback_remaining_s == 0.0:
@@ -436,6 +549,7 @@ func advance_round_timer(dt: float) -> void:
 
 	elif current_state == ZenoEnums.AppState.ROUND_PLAY:
 		session_elapsed_s += dt
+		_accumulate_activity(dt, get_current_exercise_id())
 		if is_endless_mode() and not is_quick_break_mode:
 			# Single-exercise Endless: no countdown or cap; workout runs continuously until paused.
 			round_timer_s = session_elapsed_s
@@ -542,6 +656,7 @@ func is_tracking_recovery_preview() -> bool:
 		and is_resume_counting_down and missing_controllers == ZenoEnums.MissingControllers.NONE
 
 func finish_session_to_results() -> void:
+	_flush_daily_activity(1)
 	is_resume_counting_down = false
 	current_pause_reason = ZenoEnums.PauseReason.NONE
 	var plat := _get_platform()
@@ -593,6 +708,8 @@ func return_to_main_menu() -> void:
 func _transition_to(next_state: int) -> void:
 	var prev := current_state
 	current_state = next_state
+	if prev == ZenoEnums.AppState.ROUND_PLAY or prev == ZenoEnums.AppState.EXERCISE_PRACTICE:
+		_flush_daily_activity()
 	var eb := _get_event_bus()
 	if eb != null:
 		eb.state_changed.emit(prev, next_state)

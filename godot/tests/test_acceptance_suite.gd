@@ -64,6 +64,9 @@ func run_all(host_root: Node = null) -> Dictionary:
 	test_reach_scaling_and_desk_zone()
 	test_endless_mode_and_zero_scoring()
 	test_shader_warmup(host_root)
+	test_body_weight_and_daily_activity()
+	test_exercise_difficulty_tiers()
+	test_board_smash_center_and_tilt()
 	ZenoI18n.set_language(ZenoI18n.LANG_EN)
 
 	return {
@@ -150,6 +153,15 @@ func test_mascot_fov_and_seven_demos() -> void:
 			var pos: Vector3 = anc["pos"]
 			var ang_deg := rad_to_deg(atan2(absf(pos.x), maxf(0.1, pos.z)))
 			_assert_true("MASCOT-FOV", ang_deg <= 24.0 + 1e-3, "Zeno horizontal FoV angle %.1f deg <= 24 deg (state=%d, dist=%.2f)" % [ang_deg, st, dist])
+	# Exercise Preview: Zeno demos in front of the panel at every Panel Distance step (1.30 .. 2.20 m).
+	var in_front_ok := true
+	var hud_d := 1.30
+	while hud_d <= 2.2001:
+		var pz: float = (FloatingMascotCoach.compute_fov_safe_anchor(ZenoEnums.AppState.EXERCISE_PREVIEW, hud_d)["pos"] as Vector3).z
+		if pz > hud_d - 0.10:
+			in_front_ok = false
+		hud_d += 0.15
+	_assert_true("MASCOT-FOV", in_front_ok, "On Exercise Preview Zeno stands >= 0.10 m in front of the panel at every Panel Distance (1.30-2.20 m), never behind it")
 
 	var coach := FloatingMascotCoach.new()
 	coach._build_mascot_hierarchy()
@@ -1456,6 +1468,19 @@ func test_exercise_tuning_v11() -> void:
 	ac.clear_arena()
 	# Hand identity marker colours match the hand's target colours.
 	_assert_true("HAND-MARKER", ZenoHandVisual.get_hand_color(true) == BoardSmashMechanic.MINT_LEFT and ZenoHandVisual.get_hand_color(false) == BoardSmashMechanic.AMBER_RIGHT, "Back-of-hand markers use Mint (left) / Amber (right), same as the boards")
+	var lan := SkyReachMechanic.new()
+	lan.setup(ZenoEnums.ExerciseId.SKY_REACH, ComfortProfile.create_default(), BodyFrame.new(), DifficultyPreset.create_for_tier(ZenoEnums.DifficultyTier.STANDARD), ZenoEnums.HandMode.BOTH_HANDS, null)
+	var lantern_ok := true
+	for i in range(8): # covers both hands and the every-4th bonus lantern
+		lan._active_hand = ZenoEnums.Hand.LEFT if i % 2 == 0 else ZenoEnums.Hand.RIGHT
+		lan._is_golden = i >= 4
+		var lc := lan.get_lantern_color()
+		var hand_c := ZenoHandVisual.get_hand_color(lan._active_hand == ZenoEnums.Hand.LEFT)
+		var other_c := ZenoHandVisual.get_hand_color(lan._active_hand != ZenoEnums.Hand.LEFT)
+		if absf(lc.h - hand_c.h) > 0.02 or absf(lc.h - other_c.h) < 0.1:
+			lantern_ok = false
+	lan.clear_arena()
+	_assert_true("HAND-MARKER", lantern_ok, "Sky Reach lanterns (bonus ones too) use the active hand's colour: Mint for left, Amber for right, never the other hand's colour")
 	arena.free()
 
 func test_scoring_tempo_and_session_draw() -> void:
@@ -1465,14 +1490,22 @@ func test_scoring_tempo_and_session_draw() -> void:
 
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 42
-	var mix := SessionDraw.draw_quick_break_mix([], rng)
-	var cats := {}
-	var consecutive_b := false
-	for i in range(mix.size()):
-		cats[ZenoEnums.get_exercise_category(mix[i])] = true
-		if i > 0 and ZenoEnums.get_exercise_safety_level(mix[i]) == ZenoEnums.SafetyLevel.LEVEL_B and ZenoEnums.get_exercise_safety_level(mix[i - 1]) == ZenoEnums.SafetyLevel.LEVEL_B:
-			consecutive_b = true
-	_assert_true("QUICK-BREAK", mix.size() == 5 and cats.size() == 3 and not consecutive_b, "Quick Break draws 5 exercises covering Active/Mobility/Posture with non-consecutive Level B")
+	var qb_ok := true
+	var shape := [ZenoEnums.ExerciseDifficulty.EASY, ZenoEnums.ExerciseDifficulty.MEDIUM, ZenoEnums.ExerciseDifficulty.HARD, ZenoEnums.ExerciseDifficulty.HARD, ZenoEnums.ExerciseDifficulty.EASY]
+	for _draw in range(200):
+		var mix := SessionDraw.draw_quick_break_mix([], rng)
+		var cats := {}
+		var uniq := {}
+		for i in range(mix.size()):
+			cats[ZenoEnums.get_exercise_category(mix[i])] = true
+			uniq[mix[i]] = true
+			if ZenoEnums.get_exercise_difficulty(mix[i]) != shape[i]:
+				qb_ok = false
+			if i > 0 and ZenoEnums.get_exercise_safety_level(mix[i]) == ZenoEnums.SafetyLevel.LEVEL_B and ZenoEnums.get_exercise_safety_level(mix[i - 1]) == ZenoEnums.SafetyLevel.LEVEL_B:
+				qb_ok = false
+		if mix.size() != 5 or uniq.size() != 5 or cats.size() != 3:
+			qb_ok = false
+	_assert_true("QUICK-BREAK", qb_ok, "200 Quick Break draws: 5 distinct exercises ordered Easy, Medium, Hard, Hard, Easy, covering Active/Mobility/Posture with non-consecutive Level B")
 
 func test_calibration_and_persistence() -> void:
 	var cal := CalibrationController.new()
@@ -2222,3 +2255,136 @@ func test_shader_warmup(host_root: Node = null) -> void:
 	ZenoShaderWarmup.release_kept_materials()
 	DojoEnvironmentLoader._scene_cache.clear()
 	holder.free()
+
+func test_body_weight_and_daily_activity() -> void:
+	var flow := GameFlowController.new()
+	var temp_dir := ProjectSettings.globalize_path("user://zenofit_daily_test_%d" % Time.get_ticks_usec())
+	DirAccess.make_dir_recursive_absolute(temp_dir)
+	var svc := SaveServiceClass.new(temp_dir)
+	flow._fallback_save_svc = svc
+	flow.complete_boot()
+
+	# 1. First Quick Break / Library visit asks for body weight on a number-only keypad.
+	var unset := not flow.has_body_weight() and int(svc.load_settings().get("body_weight_kg", -1)) == 0
+	flow.request_quick_break_from_menu()
+	var gated := flow.current_state == ZenoEnums.AppState.WEIGHT_INPUT and flow.weight_input_destination == ZenoEnums.AppState.MODE_SELECT
+	flow.weight_input_press_digit(0) # a leading zero is ignored
+	flow.weight_input_press_digit(1)
+	flow.weight_input_press_digit(2)
+	var too_low := not flow.confirm_weight_input() and flow.weight_input_error and flow.current_state == ZenoEnums.AppState.WEIGHT_INPUT
+	flow.weight_input_backspace()
+	flow.weight_input_backspace()
+	for d in [7, 2, 5, 9]: # 4th digit is ignored (max 3 digits)
+		flow.weight_input_press_digit(d)
+	var buffer_ok := flow.weight_input_buffer == "725"
+	flow.weight_input_backspace()
+	var saved := flow.confirm_weight_input() and flow.current_state == ZenoEnums.AppState.MODE_SELECT and flow.is_quick_break_mode \
+		and int(svc.load_settings().get("body_weight_kg", 0)) == 72
+	_assert_true("BODY-WEIGHT", unset and gated and too_low and buffer_ok and saved, "Body weight keypad gates the first Quick Break: digits only, max 3, 30-200 kg, saved to settings, then continues to MODE_SELECT")
+	flow.return_to_main_menu()
+	flow.request_exercise_library_from_menu()
+	var no_regate := flow.current_state == ZenoEnums.AppState.EXERCISE_SELECT
+	flow.open_weight_input(ZenoEnums.AppState.SETTINGS, ZenoEnums.AppState.SETTINGS)
+	var prefilled := flow.weight_input_buffer == "72"
+	flow.cancel_weight_input()
+	_assert_true("BODY-WEIGHT", no_regate and prefilled and flow.current_state == ZenoEnums.AppState.SETTINGS, "Weight is asked only once; Settings -> Change opens the keypad prefilled and Back returns to Settings")
+
+	# 2. Calories: kcal = MET x 3.5 x kg / 200 per minute, stored per local date.
+	_assert_near("DAILY-KCAL", GameFlowController.estimate_kcal(3.0, 70.0, 600.0), 36.75, 0.001, "MET 3.0, 70 kg, 10 min -> 36.75 kcal")
+	flow.set_body_weight_kg(70)
+	flow.is_quick_break_mode = false
+	flow.workout_mode = ZenoEnums.WorkoutMode.ENDLESS # no round cap; Endless time counts too
+	flow.selected_exercise_id = ZenoEnums.ExerciseId.BOARD_SMASH
+	flow.session_lineup = [ZenoEnums.ExerciseId.BOARD_SMASH]
+	flow.current_round_index = 0
+	flow.current_state = ZenoEnums.AppState.ROUND_PLAY
+	for _i in range(120):
+		flow.advance_round_timer(0.5) # 60 s of Board Smash play
+	var live := flow.get_today_activity()
+	flow.finish_session_to_results()
+	var today := svc.get_daily_activity()
+	var expect_kcal := int(round(GameFlowController.estimate_kcal(3.0, 70.0, 60.0)))
+	_assert_true("DAILY-ACTIVITY", int(live["minutes"]) == 1 and int(today["minutes"]) == 1 and int(today["kcal"]) == expect_kcal and int(today["sessions"]) == 1,
+		"60 s of play counts as 1 minute and %d kcal today; finishing adds 1 session (got %s)" % [expect_kcal, str(today)])
+	svc.add_daily_activity(600.0, 40.0, 2, "2000-01-01")
+	var other_day := svc.get_daily_activity("2000-01-01")
+	var today_again := svc.get_daily_activity()
+	_assert_true("DAILY-ACTIVITY", int(other_day["minutes"]) == 10 and int(other_day["sessions"]) == 2 and int(today_again["sessions"]) == 1, "Daily totals are kept per date, not summed across days")
+	svc.delete_all_saved_data()
+	DirAccess.remove_absolute(temp_dir)
+	flow._fallback_save_svc = null
+	flow.free()
+	svc.free()
+
+func test_exercise_difficulty_tiers() -> void:
+	var counts := {ZenoEnums.ExerciseDifficulty.EASY: 0, ZenoEnums.ExerciseDifficulty.MEDIUM: 0, ZenoEnums.ExerciseDifficulty.HARD: 0}
+	var met_ok := true
+	for id in SessionDraw.get_all_exercises():
+		counts[ZenoEnums.get_exercise_difficulty(id)] += 1
+		var met := ZenoEnums.get_exercise_met(id)
+		if met < 1.5 or met > 3.0:
+			met_ok = false
+	var sorted := SessionDraw.sort_by_difficulty(SessionDraw.get_all_exercises())
+	var ordered := true
+	for i in range(1, sorted.size()):
+		if ZenoEnums.get_exercise_difficulty(sorted[i]) < ZenoEnums.get_exercise_difficulty(sorted[i - 1]):
+			ordered = false
+	var player_rated := ZenoEnums.get_exercise_difficulty(ZenoEnums.ExerciseId.BOARD_SMASH) == ZenoEnums.ExerciseDifficulty.EASY \
+		and ZenoEnums.get_exercise_difficulty(ZenoEnums.ExerciseId.WIDE_SPLIT) == ZenoEnums.ExerciseDifficulty.EASY \
+		and ZenoEnums.get_exercise_difficulty(ZenoEnums.ExerciseId.TORSO_TWIST) == ZenoEnums.ExerciseDifficulty.HARD
+	_assert_true("EX-DIFFICULTY", counts[ZenoEnums.ExerciseDifficulty.EASY] == 3 and counts[ZenoEnums.ExerciseDifficulty.MEDIUM] == 4 and counts[ZenoEnums.ExerciseDifficulty.HARD] == 4 and player_rated and ordered and sorted.size() == 11,
+		"11 exercises rated by player feel: 3 Easy (Board Smash, Wide Split, Horizon Gaze) / 4 Medium / 4 Hard (incl. Torso Twist); the Library lists Easy first, Hard last")
+	_assert_true("EX-DIFFICULTY", met_ok, "Every exercise has a seated light-activity MET between 1.5 and 3.0 for the calorie estimate")
+
+func test_board_smash_center_and_tilt() -> void:
+	# 1. Tilt limits: turn (Y) within +-45 deg, top tipped toward the player (X) 0..30 deg, any lean (Z).
+	var arena_t := Node3D.new()
+	var bt := BoardSmashMechanic.new()
+	bt.setup(ZenoEnums.ExerciseId.BOARD_SMASH, ComfortProfile.create_default(), BodyFrame.new(), DifficultyPreset.create_for_tier(ZenoEnums.DifficultyTier.STANDARD), ZenoEnums.HandMode.BOTH_HANDS, arena_t)
+	var tilt_ok := true
+	var max_yaw := 0.0
+	var max_tip := 0.0
+	var lean_seen := 0.0
+	for _i in range(60):
+		bt._spawn_board()
+		var r := bt.get_board_rotation_deg()
+		max_yaw = maxf(max_yaw, absf(r.y))
+		max_tip = maxf(max_tip, r.x)
+		lean_seen = maxf(lean_seen, absf(r.z))
+		if absf(r.y) > BoardSmashMechanic.BOARD_YAW_MAX_DEG + 0.01 or r.x < -0.01 or r.x > BoardSmashMechanic.BOARD_TIP_MAX_DEG + 0.01 or absf(r.z) > BoardSmashMechanic.BOARD_LEAN_MAX_DEG + 0.01:
+			tilt_ok = false
+		if bt._active_board != null:
+			bt._active_board.free()
+			bt._active_board = null
+	bt.clear_arena()
+	arena_t.free()
+	_assert_true("BOARD-TILT", tilt_ok and max_yaw > 25.0 and lean_seen > 20.0, "60 workout boards stay within turn +-45 deg, tip 0..30 deg toward the player, any lean (max turn %.0f, tip %.0f, lean %.0f)" % [max_yaw, max_tip, lean_seen])
+	var n_flat := BoardSmashMechanic.board_normal_spec_for(Vector3.ZERO)
+	var n_turn := BoardSmashMechanic.board_normal_spec_for(Vector3(0.0, 45.0, 0.0))
+	var n_lean := BoardSmashMechanic.board_normal_spec_for(Vector3(0.0, 0.0, 70.0))
+	_assert_true("BOARD-TILT", n_flat.is_equal_approx(Vector3(0, 0, -1)) and absf(absf(n_turn.x) - 0.7071) < 0.01 and n_lean.is_equal_approx(Vector3(0, 0, -1)),
+		"Flat board faces the player; a 45 deg turn swings the face sideways; a lean keeps the face pointing at the player")
+
+	# 2. Centre rule: an edge hit only wobbles the board; a centre hit breaks it.
+	var arena_c := Node3D.new()
+	var bc := BoardSmashMechanic.new()
+	bc.setup(ZenoEnums.ExerciseId.BOARD_SMASH, ComfortProfile.create_default(), BodyFrame.new(), DifficultyPreset.create_for_tier(ZenoEnums.DifficultyTier.STANDARD), ZenoEnums.HandMode.BOTH_HANDS, arena_c)
+	var lap := Vector3(0.0, -0.40, 0.05)
+	_bs_frame(bc, 0.25, lap, lap, 0.0)
+	bc._pattern = BoardSmashMechanic.PATTERN_FRONT
+	bc._board_normal_spec = BoardSmashMechanic.board_normal_spec_for(Vector3(0.0, 40.0, 25.0))
+	_bs_frame(bc, 0.016, lap, lap, 0.0)
+	var c := bc._hit_pos_spec
+	var reach := Vector3(0.0, 0.0, ZenoGeometry.HAND_STRIKE_REACH_M)
+	var edge_tip := c + Vector3(0.0, 0.115, 0.0)
+	_bs_frame(bc, 0.016, edge_tip - Vector3(0.0, 0.0, 0.15) - reach, edge_tip - reach, 1.6)
+	var edge_rejected := bc._active_board != null and bc._tracker().hits == 0 and not bc.is_hand_armed(bc._active_hand) and bc.status_hint.to_lower().contains("centre")
+	_bs_frame(bc, 0.016, lap, lap, 0.0)
+	var into := -bc._board_normal_spec
+	_bs_frame(bc, 0.016, c - into * 0.15 - reach, c - reach, 1.6)
+	var center_ok := bc._active_board == null and bc._tracker().hits == 1
+	bc.clear_arena()
+	arena_c.free()
+	_assert_true("BOARD-CENTER", edge_rejected and center_ok, "On a turned + leaned board an edge punch (11.5 cm off centre) only wobbles it with an aim-at-centre hint; a centre punch breaks it")
+	_assert_true("BOARD-CENTER", BoardSmashMechanic.off_center_distance_m(Vector3(0, 0, 0.5), Vector3(0, 0, -1), Vector3(-0.15, 0.0, 0.5), Vector3(0.15, 0.0, 0.5)) < 0.001,
+		"A chop that sweeps across the board through its centre counts as a centre hit")

@@ -124,11 +124,16 @@ func _bind_rigged_pivots(glb_root: Node) -> void:
 	DojoEnvironmentLoader.optimize_meshes(glb_root, true)
 
 ## Computes FoV-safe anchor in BodyFrame SpecSpace so Zeno always sits inside <= 24 deg horizontal FoV.
+## Zeno's distance in front of the Exercise Preview panel (he demos inside its left column).
+const PREVIEW_IN_FRONT_M: float = 0.14
+
 static func compute_fov_safe_anchor(state: int, hud_dist_m: float) -> Dictionary:
 	var z_menu := clampf(hud_dist_m + 0.08, 1.62, 2.24)
 	var max_x := z_menu * tan(deg_to_rad(MAX_FOV_HALF_ANGLE_DEG))
 	if state == ZenoEnums.AppState.EXERCISE_PREVIEW:
-		var preview_z := clampf(hud_dist_m - 0.14, 1.40, 2.05)
+		# Always PREVIEW_IN_FRONT_M in front of the preview panel (panel sits at hud_dist_m), even at the
+		# closest Panel Distance (1.30 m): a floor clamp here used to push Zeno behind the panel.
+		var preview_z := clampf(hud_dist_m - PREVIEW_IN_FRONT_M, 1.10, 2.05)
 		var px := -minf(0.34, preview_z * tan(deg_to_rad(18.0)))
 		return {"pos": Vector3(px, -0.02, preview_z), "scale": 0.145, "facing_deg": 16.0}
 	if state in [ZenoEnums.AppState.ROUND_INTRO, ZenoEnums.AppState.ROUND_PLAY, ZenoEnums.AppState.ROUND_OUTRO, ZenoEnums.AppState.EXERCISE_PRACTICE]:

@@ -328,12 +328,7 @@ func _build_main_panel(state: int, cal_ctrl: CalibrationController) -> void:
 				"Tetap duduk. Cukup tubuh bagian atas. Beberapa menit saja."
 			), 18, DojoPanel3D.COL_TEXT_MUTED))
 
-			var stats := _save().get_weekly_stats()
-			if int(stats["sessions_count"]) > 0:
-				var stats_txt := ZenoI18n.pick("%d sessions played", "%d sesi dimainkan") % int(stats["sessions_count"])
-				if int(stats["best_score"]) > 0:
-					stats_txt += ZenoI18n.pick("  •  Best %d (%s)", "  •  Terbaik %d (%s)") % [int(stats["best_score"]), String(stats["best_rank"])]
-				left_col.add_child(DojoPanel3D.make_label(stats_txt, 16, DojoPanel3D.COL_TEXT_MUTED))
+			left_col.add_child(_build_today_stats(gf))
 
 			var sp_l := Control.new()
 			sp_l.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -360,9 +355,9 @@ func _build_main_panel(state: int, cal_ctrl: CalibrationController) -> void:
 			right_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			right_col.add_theme_constant_override("separation", 12)
 			right_col.add_child(_btn_primary(ZenoI18n.pick(
-				"Start Quick Break\n5 mixed rounds or Endless",
-				"Mulai Quick Break\n5 ronde campuran atau Endless"
-			), func(): gf.open_mode_select_for_quick_break(), 22, 96.0))
+				"Quick Break\nA few easy moves",
+				"Quick Break\nBeberapa gerakan ringan"
+			), func(): gf.request_quick_break_from_menu(), 22, 96.0))
 
 			var grid := GridContainer.new()
 			grid.columns = 2
@@ -370,9 +365,9 @@ func _build_main_panel(state: int, cal_ctrl: CalibrationController) -> void:
 			grid.add_theme_constant_override("h_separation", 12)
 			grid.add_theme_constant_override("v_separation", 12)
 			var lib_btn := _btn_secondary(ZenoI18n.pick(
-				"Exercise Library\n%d exercises",
-				"Daftar Latihan\n%d latihan"
-			) % SessionDraw.get_all_exercises().size(), func(): gf.open_exercise_select(ZenoEnums.ExerciseCategory.ALL), false, 18, 92.0)
+				"Exercise Library\nPick one move",
+				"Daftar Latihan\nPilih satu gerakan"
+			), func(): gf.request_exercise_library_from_menu(), false, 18, 92.0)
 			var tut_btn := _btn_secondary(ZenoI18n.pick("Tutorial", "Panduan"), func(): gf.open_tutorial(), false, 18, 92.0)
 			var set_btn := _btn_secondary(ZenoI18n.pick("Settings", "Pengaturan"), func(): gf.open_settings(ZenoEnums.AppState.MAIN_MENU), false, 18, 92.0)
 			var ext_btn := _btn_destructive(ZenoI18n.pick("Exit", "Keluar"), func(): gf.request_exit_confirm(), 18, 92.0)
@@ -400,7 +395,7 @@ func _build_main_panel(state: int, cal_ctrl: CalibrationController) -> void:
 				, is_sel, 16, 40.0))
 			box.add_child(tabs)
 
-			var list := SessionDraw.get_exercises_by_category(gf.filter_category)
+			var list := SessionDraw.sort_by_difficulty(SessionDraw.get_exercises_by_category(gf.filter_category))
 			var is_compact := list.size() > 8
 			var grid := GridContainer.new()
 			grid.columns = 4 if list.size() >= 4 else maxi(1, list.size())
@@ -415,7 +410,15 @@ func _build_main_panel(state: int, cal_ctrl: CalibrationController) -> void:
 				cvb.add_theme_constant_override("separation", 3 if is_compact else 6)
 				card.add_child(cvb)
 				cvb.add_child(DojoPanel3D.make_pill_badge(ZenoEnums.get_exercise_area(ex_id)))
-				cvb.add_child(DojoPanel3D.make_label(ZenoEnums.get_exercise_title(ex_id), 18 if is_compact else 21, DojoPanel3D.COL_TEXT_MAIN))
+				var title_row := HBoxContainer.new()
+				title_row.add_theme_constant_override("separation", 8)
+				var title_lbl := DojoPanel3D.make_label(ZenoEnums.get_exercise_title(ex_id), 18 if is_compact else 21, DojoPanel3D.COL_TEXT_MAIN)
+				title_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				title_row.add_child(title_lbl)
+				var diff_badge := DojoPanel3D.make_difficulty_badge(ZenoEnums.get_exercise_difficulty(ex_id), 12 if is_compact else 13)
+				diff_badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+				title_row.add_child(diff_badge)
+				cvb.add_child(title_row)
 				var tag_lbl := DojoPanel3D.make_label(ZenoEnums.get_exercise_tagline(ex_id), 12 if is_compact else 14, DojoPanel3D.COL_TEXT_MUTED)
 				tag_lbl.size_flags_vertical = Control.SIZE_EXPAND_FILL
 				cvb.add_child(tag_lbl)
@@ -954,6 +957,9 @@ func _build_main_panel(state: int, cal_ctrl: CalibrationController) -> void:
 			))
 			box.add_child(_build_credits_body())
 
+		ZenoEnums.AppState.WEIGHT_INPUT:
+			_build_weight_input(box, gf)
+
 		ZenoEnums.AppState.EXIT_CONFIRM:
 			var exit_badge := CenterContainer.new()
 			exit_badge.add_child(DojoPanel3D.make_pill_badge(ZenoI18n.pick("EXIT ZENOFIT", "KELUAR ZENOFIT")))
@@ -971,6 +977,115 @@ func _build_main_panel(state: int, cal_ctrl: CalibrationController) -> void:
 			row.add_child(_btn_secondary(ZenoI18n.pick("Stay in Dojo", "Tetap di Dojo"), func(): gf.return_to_main_menu(), false, 19, 54.0))
 			row.add_child(_btn_destructive(ZenoI18n.pick("Exit Experience", "Keluar"), func(): gf.confirm_quit_application(), 19, 54.0))
 			box.add_child(row)
+
+## Main Menu "Today" block: finished sessions, minutes moved, estimated kcal (stacked vertically).
+func _build_today_stats(gf: GameFlowController) -> PanelContainer:
+	var today := gf.get_today_activity()
+	var card := DojoPanel3D.make_card_panel(DojoPanel3D.COL_CARD_BG, DojoPanel3D.COL_CARD_BORDER, 14, 8)
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 2)
+	card.add_child(vb)
+	vb.add_child(DojoPanel3D.make_section_eyebrow(ZenoI18n.pick("TODAY", "HARI INI")))
+	var rows := [
+		[ZenoI18n.pick("Sessions finished", "Sesi selesai"), "%d" % int(today["sessions"])],
+		[ZenoI18n.pick("Minutes moved", "Menit bergerak"), "%d min" % int(today["minutes"])],
+		[ZenoI18n.pick("Est. calories burned", "Perkiraan kalori terbakar"), "≈ %d kcal" % int(today["kcal"])],
+	]
+	for r in rows:
+		var hb := HBoxContainer.new()
+		var name_lbl := DojoPanel3D.make_label(String(r[0]), 16, DojoPanel3D.COL_TEXT_MUTED)
+		name_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		hb.add_child(name_lbl)
+		var val_lbl := DojoPanel3D.make_label(String(r[1]), 18, DojoPanel3D.COL_TEXT_MAIN, HORIZONTAL_ALIGNMENT_RIGHT)
+		val_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
+		hb.add_child(val_lbl)
+		vb.add_child(hb)
+	return card
+
+## Number-only body weight keypad (shown once before the first Quick Break / Library visit,
+## and from Settings -> Comfort). VR pointer is click-only, so every key is a big button.
+func _build_weight_input(box: VBoxContainer, gf: GameFlowController) -> void:
+	box.add_child(_build_header_bar(
+		ZenoI18n.pick("BEFORE YOU START", "SEBELUM MULAI"),
+		ZenoI18n.pick("What's your body weight?", "Berapa berat badanmu?"),
+		ZenoI18n.pick("Used only to estimate calories burned. Stays on this headset.", "Hanya untuk memperkirakan kalori terbakar. Tersimpan di headset ini saja."),
+		true, func(): gf.cancel_weight_input()
+	))
+	var cols := HBoxContainer.new()
+	cols.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	cols.add_theme_constant_override("separation", 24)
+	box.add_child(cols)
+
+	var left := VBoxContainer.new()
+	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	left.add_theme_constant_override("separation", 12)
+	cols.add_child(left)
+	var display := DojoPanel3D.make_card_panel(DojoPanel3D.COL_CARD_BG, DojoPanel3D.COL_ACCENT_TEAL if not gf.weight_input_error else Color(0.95, 0.52, 0.42), 20, 18)
+	var shown := gf.weight_input_buffer if not gf.weight_input_buffer.is_empty() else "--"
+	display.add_child(DojoPanel3D.make_label("%s kg" % shown, 64, DojoPanel3D.COL_TEXT_MAIN, HORIZONTAL_ALIGNMENT_CENTER))
+	left.add_child(display)
+	if gf.weight_input_error:
+		left.add_child(DojoPanel3D.make_label(ZenoI18n.pick(
+			"Enter a weight from %d to %d kg." % [GameFlowController.BODY_WEIGHT_MIN_KG, GameFlowController.BODY_WEIGHT_MAX_KG],
+			"Masukkan berat %d sampai %d kg." % [GameFlowController.BODY_WEIGHT_MIN_KG, GameFlowController.BODY_WEIGHT_MAX_KG]
+		), 17, Color(0.95, 0.52, 0.42), HORIZONTAL_ALIGNMENT_CENTER))
+	else:
+		left.add_child(DojoPanel3D.make_label(ZenoI18n.pick(
+			"Numbers only, %d-%d kg. You can change it later in Settings." % [GameFlowController.BODY_WEIGHT_MIN_KG, GameFlowController.BODY_WEIGHT_MAX_KG],
+			"Angka saja, %d-%d kg. Bisa diubah nanti di Pengaturan." % [GameFlowController.BODY_WEIGHT_MIN_KG, GameFlowController.BODY_WEIGHT_MAX_KG]
+		), 16, DojoPanel3D.COL_TEXT_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
+	var lsp := Control.new()
+	lsp.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	left.add_child(lsp)
+	left.add_child(_btn_primary(ZenoI18n.pick("Save and continue", "Simpan dan lanjut"), func():
+		if not gf.confirm_weight_input():
+			_rebuild_all_panels() # stay here and show the range hint
+	, 20, 60.0))
+
+	var pad := GridContainer.new()
+	pad.columns = 3
+	pad.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	pad.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	pad.add_theme_constant_override("h_separation", 10)
+	pad.add_theme_constant_override("v_separation", 10)
+	for key in ["1", "2", "3", "4", "5", "6", "7", "8", "9", "DEL", "0", "CLR"]:
+		var k: String = key
+		var label := k
+		if k == "DEL":
+			label = ZenoI18n.pick("Delete", "Hapus")
+		elif k == "CLR":
+			label = ZenoI18n.pick("Clear", "Kosongkan")
+		var b := _btn_secondary(label, func():
+			if k == "DEL":
+				gf.weight_input_backspace()
+			elif k == "CLR":
+				gf.weight_input_buffer = ""
+				gf.weight_input_error = false
+			else:
+				gf.weight_input_press_digit(int(k))
+			_rebuild_all_panels()
+		, false, 30 if k.is_valid_int() else 20, 70.0)
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		pad.add_child(b)
+	cols.add_child(pad)
+
+## Desktop keyboard on the weight keypad: 0-9, Backspace, Enter. Returns true when handled.
+func handle_weight_key(keycode: int) -> bool:
+	var gf := _gf()
+	if keycode >= KEY_0 and keycode <= KEY_9:
+		gf.weight_input_press_digit(keycode - KEY_0)
+	elif keycode >= KEY_KP_0 and keycode <= KEY_KP_9:
+		gf.weight_input_press_digit(keycode - KEY_KP_0)
+	elif keycode == KEY_BACKSPACE:
+		gf.weight_input_backspace()
+	elif keycode == KEY_ENTER or keycode == KEY_KP_ENTER:
+		if gf.confirm_weight_input():
+			return true # the state change already rebuilt the panels
+	else:
+		return false
+	_rebuild_all_panels()
+	return true
 
 func _populate_settings_tab(dvb: VBoxContainer) -> void:
 	var gf := _gf()
@@ -1011,15 +1126,32 @@ func _populate_settings_tab(dvb: VBoxContainer) -> void:
 				gf.adjust_target_distance_offset(-0.05)
 				_rebuild_all_panels()
 			, false, 16, 42.0))
-			td_row.add_child(_btn_secondary("Reset", func():
+			# Reset is a plain action: greyed out (not highlighted) when already at the default 0.00 m.
+			var td_reset := _btn_secondary("Reset", func():
 				gf.adjust_target_distance_offset(-gf.get_target_distance_offset_m())
 				_rebuild_all_panels()
-			, absf(t_off) < 0.005, 16, 42.0))
+			, false, 16, 42.0)
+			if absf(t_off) < 0.005:
+				td_reset.disabled = true
+				td_reset.modulate.a = 0.45
+			td_row.add_child(td_reset)
 			td_row.add_child(_btn_secondary(ZenoI18n.pick("Farther  +", "Lebih Jauh  +"), func():
 				gf.adjust_target_distance_offset(0.05)
 				_rebuild_all_panels()
 			, false, 16, 42.0))
 			dvb.add_child(td_row)
+
+			var w_row := HBoxContainer.new()
+			w_row.add_theme_constant_override("separation", 10)
+			var w_txt := ("%d kg" % int(gf.get_body_weight_kg())) if gf.has_body_weight() else ZenoI18n.pick("not set", "belum diisi")
+			var w_lbl := DojoPanel3D.make_label(ZenoI18n.pick("Body Weight (for calories): %s", "Berat Badan (untuk kalori): %s") % w_txt, 16, DojoPanel3D.COL_TEXT_MAIN)
+			w_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			w_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+			w_row.add_child(w_lbl)
+			var w_btn := _btn_secondary(ZenoI18n.pick("Change", "Ubah"), func(): gf.open_weight_input(ZenoEnums.AppState.SETTINGS, ZenoEnums.AppState.SETTINGS), false, 16, 42.0)
+			w_btn.custom_minimum_size = Vector2(140.0, 42.0)
+			w_row.add_child(w_btn)
+			dvb.add_child(w_row)
 
 			dvb.add_child(_btn_secondary(ZenoI18n.pick("Recalibrate Seated Comfort", "Kalibrasi Ulang Posisi"), func(): gf.open_calibration(ZenoEnums.AppState.SETTINGS), false, 17, 44.0))
 			var sp := Control.new()
@@ -1027,6 +1159,7 @@ func _populate_settings_tab(dvb: VBoxContainer) -> void:
 			dvb.add_child(sp)
 			dvb.add_child(_btn_destructive(ZenoI18n.pick("Reset Saved Data", "Hapus Data Tersimpan"), func():
 				_save().delete_all_saved_data()
+				gf.settings["body_weight_kg"] = 0
 				gf.has_valid_calibration = false
 				gf.profile = ComfortProfile.create_default()
 				_rebuild_all_panels()

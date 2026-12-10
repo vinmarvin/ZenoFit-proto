@@ -847,7 +847,8 @@ func _on_flow_state_changed(prev: int, next_state: int) -> void:
 		or next_state == ZenoEnums.AppState.RESULTS \
 		or next_state == ZenoEnums.AppState.EXERCISE_SELECT \
 		or next_state == ZenoEnums.AppState.EXERCISE_PREVIEW \
-		or next_state == ZenoEnums.AppState.MODE_SELECT:
+		or next_state == ZenoEnums.AppState.MODE_SELECT \
+		or next_state == ZenoEnums.AppState.WEIGHT_INPUT:
 		if active_mechanic != null:
 			active_mechanic.clear_arena()
 			active_mechanic = null
@@ -947,6 +948,8 @@ func _on_xr_button_pressed(action_name: String, hand: int) -> void:
 			GameFlow.pause_session(ZenoEnums.PauseReason.MANUAL)
 		elif GameFlow.current_state == ZenoEnums.AppState.MODE_SELECT:
 			GameFlow.close_mode_select()
+		elif GameFlow.current_state == ZenoEnums.AppState.WEIGHT_INPUT:
+			GameFlow.cancel_weight_input()
 		elif GameFlow.current_state != ZenoEnums.AppState.MAIN_MENU:
 			GameFlow.return_to_main_menu()
 	elif (action_name == "ax_button" or action_name == "by_button") and _is_in_active_round():
@@ -965,6 +968,8 @@ func _on_xr_button_pressed(action_name: String, hand: int) -> void:
 				GameFlow.request_resume_with_countdown()
 		elif GameFlow.current_state == ZenoEnums.AppState.MODE_SELECT:
 			GameFlow.close_mode_select()
+		elif GameFlow.current_state == ZenoEnums.AppState.WEIGHT_INPUT:
+			GameFlow.cancel_weight_input()
 		elif GameFlow.current_state != ZenoEnums.AppState.MAIN_MENU:
 			GameFlow.return_to_main_menu()
 	elif action_name == "primary_click":
@@ -1082,6 +1087,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			_sim_left_depth_m = clampf(_sim_left_depth_m - 0.04, 0.15, 0.85)
 			_sim_right_depth_m = clampf(_sim_right_depth_m - 0.04, 0.15, 0.85)
 
+	if event is InputEventKey and event.pressed and not event.echo \
+		and GameFlow.current_state == ZenoEnums.AppState.WEIGHT_INPUT and world_ui.handle_weight_key(event.keycode):
+		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		match event.keycode:
 			KEY_H:
@@ -1102,5 +1110,7 @@ func _unhandled_input(event: InputEvent) -> void:
 					GameFlow.pause_session(ZenoEnums.PauseReason.MANUAL)
 				elif GameFlow.current_state == ZenoEnums.AppState.MODE_SELECT:
 					GameFlow.close_mode_select()
+				elif GameFlow.current_state == ZenoEnums.AppState.WEIGHT_INPUT:
+					GameFlow.cancel_weight_input()
 				elif GameFlow.current_state != ZenoEnums.AppState.MAIN_MENU:
 					GameFlow.return_to_main_menu()

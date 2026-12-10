@@ -100,6 +100,56 @@ func get_weekly_stats() -> Dictionary:
 		"best_rank": String(pb.get("overall_best_rank", "C"))
 	}
 
+func get_daily_activity_path() -> String:
+	return _resolve_writable_dir() + "daily_activity.json"
+
+## Local calendar date (YYYY-MM-DD) used as the key for daily activity.
+static func today_key() -> String:
+	return Time.get_date_string_from_system(false)
+
+func _load_daily_activity() -> Dictionary:
+	var path := get_daily_activity_path()
+	if not FileAccess.file_exists(path):
+		return {}
+	var f := FileAccess.open(path, FileAccess.READ)
+	if f == null:
+		return {}
+	var parsed = JSON.parse_string(f.get_as_text())
+	f.close()
+	return parsed if typeof(parsed) == TYPE_DICTIONARY else {}
+
+## Adds moving time, estimated kcal and finished sessions to one day (default: today).
+## Keeps only the latest `keep_days` days on disk.
+func add_daily_activity(active_seconds: float, kcal: float, sessions_finished: int = 0, date_key: String = "", keep_days: int = 30) -> Dictionary:
+	var key := date_key if not date_key.is_empty() else today_key()
+	var all := _load_daily_activity()
+	var day: Dictionary = all.get(key, {}) if all.get(key, {}) is Dictionary else {}
+	day["active_seconds"] = snappedf(float(day.get("active_seconds", 0.0)) + maxf(0.0, active_seconds), 0.1)
+	day["kcal"] = snappedf(float(day.get("kcal", 0.0)) + maxf(0.0, kcal), 0.01)
+	day["sessions"] = int(day.get("sessions", 0)) + maxi(0, sessions_finished)
+	all[key] = day
+	var keys := all.keys()
+	keys.sort()
+	while keys.size() > keep_days:
+		all.erase(keys.pop_front())
+	var f := FileAccess.open(get_daily_activity_path(), FileAccess.WRITE)
+	if f != null:
+		f.store_string(JSON.stringify(all, "\t"))
+		f.close()
+	return day
+
+## {"sessions": int, "minutes": int, "kcal": int} for one day (default: today); zeros if nothing yet.
+func get_daily_activity(date_key: String = "") -> Dictionary:
+	var key := date_key if not date_key.is_empty() else today_key()
+	var day = _load_daily_activity().get(key, {})
+	if not day is Dictionary:
+		day = {}
+	return {
+		"sessions": int(day.get("sessions", 0)),
+		"minutes": int(floor(float(day.get("active_seconds", 0.0)) / 60.0)),
+		"kcal": int(round(float(day.get("kcal", 0.0))))
+	}
+
 func save_settings(settings_dict: Dictionary) -> bool:
 	var path := get_settings_path()
 	var f := FileAccess.open(path, FileAccess.WRITE)
@@ -124,7 +174,8 @@ func load_settings() -> Dictionary:
 		"target_distance_offset_m": 0.0,
 		"board_smash_practice_completed": false,
 		"completed_exercise_practices": {},
-		"display_refresh_hz": 72
+		"display_refresh_hz": 72,
+		"body_weight_kg": 0
 	}
 	var path := get_settings_path()
 	if not FileAccess.file_exists(path):
@@ -196,7 +247,7 @@ func update_personal_best(
 	}
 
 func delete_all_saved_data() -> void:
-	var paths: Array[String] = [get_calibration_path(), get_sessions_path(), get_settings_path(), get_personal_best_path()]
+	var paths: Array[String] = [get_calibration_path(), get_sessions_path(), get_settings_path(), get_personal_best_path(), get_daily_activity_path()]
 	for p: String in paths:
 		if FileAccess.file_exists(p):
 			var abs_p: String = ProjectSettings.globalize_path(p) if (p.begins_with("user://") or p.begins_with("res://")) else p

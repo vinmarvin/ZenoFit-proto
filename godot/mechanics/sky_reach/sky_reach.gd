@@ -6,9 +6,9 @@ extends MechanicBase
 ## above the shoulder (ComfortProfile.OVERHEAD_ELEVATION_DEG, gaze <= MAX_GAZE_ELEVATION_DEG),
 ## and hold briefly (0.40 s) to release it upward (prevents static overhead hand-park spam).
 
-const MINT_LANTERN := Color(0.45, 0.90, 0.78)
-const GOLD_LANTERN := Color(0.98, 0.85, 0.36)
-const PICKUP_RING_COL := Color(0.42, 0.88, 0.78)
+## Lantern, rings and guide beads always use the active hand's colour (Mint = left, Amber = right),
+## like every other exercise. The every-4th bonus lantern keeps that colour, just brighter and bigger.
+const BONUS_BRIGHTEN := 0.35
 const RELEASE_HOLD_REQUIRED_S: float = 0.40
 const RELEASE_RING_SEGMENTS: int = 24
 const RESPAWN_DELAY_S: float = 0.35
@@ -150,7 +150,7 @@ func update_mechanic(
 	if just_picked:
 		if _pickup_ring != null:
 			_pickup_ring.visible = false
-		spawn_prime_vfx(_pickup_pos_spec, PICKUP_RING_COL)
+		spawn_prime_vfx(_pickup_pos_spec, get_lantern_color())
 		_play_haptic("play_haptic_light_touch", _active_hand)
 
 	if _is_carrying:
@@ -229,6 +229,10 @@ func _retire_stage_props() -> void:
 			_retire_node(g)
 	_guide_nodes.clear()
 
+func get_lantern_color() -> Color:
+	var col := ZenoHandVisual.get_hand_color(_active_hand == ZenoEnums.Hand.LEFT)
+	return col.lerp(Color.WHITE, BONUS_BRIGHTEN) if _is_golden else col
+
 func _spawn_lantern() -> void:
 	_retire_stage_props()
 	_active_hand = pick_hand_for_spawn(_spawn_count)
@@ -242,8 +246,8 @@ func _spawn_lantern() -> void:
 	_compute_pair_positions()
 	_lantern_pos_spec = _pickup_pos_spec
 
-	var col := GOLD_LANTERN if _is_golden else MINT_LANTERN
-	_pickup_ring = create_glow_ring(0.11, 0.012, PICKUP_RING_COL, 0.68)
+	var col := get_lantern_color()
+	_pickup_ring = create_glow_ring(0.11, 0.012, ZenoHandVisual.get_hand_color(_active_hand == ZenoEnums.Hand.LEFT), 0.68)
 	_set_node_world_pos(_pickup_ring, _pickup_pos_spec)
 	_pickup_ring.rotation.y = body_frame.get_godot_yaw_rad()
 
@@ -279,7 +283,7 @@ func _release_lantern() -> void:
 	var bonus := 50 if _is_golden else 0
 	var res := _record_hit_and_notify(_active_hand, minf(_elapsed_s, 2.0), 2.2, _is_golden, bonus)
 	_play_haptic("play_haptic_golden_lantern_release" if _is_golden else "play_haptic_lantern_release", _active_hand)
-	var col := GOLD_LANTERN if _is_golden else MINT_LANTERN
+	var col := get_lantern_color()
 	spawn_hit_vfx(_release_pos_spec, col)
 	status_hint = _format_hit_status(ZenoI18n.pick("Sky Lantern Released!", "Lentera Terbang!"), res)
 	_count_rep()

@@ -1,8 +1,8 @@
 class_name SessionDraw
 extends RefCounted
 
-## Curated 7-exercise registry, category filters, and Quick Break 5-round playlist generator.
-## Guarantees coverage across Active, Mobility, and Posture with no consecutive Level B rounds.
+## Exercise registry, category / difficulty filters, and the Quick Break 5-round playlist generator.
+## Quick Break = Easy, Medium, Hard, Hard, Easy (any tiers); covers Active, Mobility and Posture with no consecutive Level B rounds.
 
 static func get_all_exercises() -> Array[int]:
 	return [
@@ -28,6 +28,37 @@ static func get_exercises_by_category(category: int) -> Array[int]:
 			out.append(id)
 	return out
 
+## Library order: Easy first, then Medium, then Hard (stable within a level).
+static func sort_by_difficulty(ids: Array[int]) -> Array[int]:
+	var out: Array[int] = []
+	for level in [ZenoEnums.ExerciseDifficulty.EASY, ZenoEnums.ExerciseDifficulty.MEDIUM, ZenoEnums.ExerciseDifficulty.HARD]:
+		for id in ids:
+			if ZenoEnums.get_exercise_difficulty(id) == level:
+				out.append(id)
+	return out
+
+## Quick Break order by ExerciseDifficulty: warm-up -> peak -> cool-down.
+const QUICK_BREAK_SHAPE := [
+	ZenoEnums.ExerciseDifficulty.EASY,
+	ZenoEnums.ExerciseDifficulty.MEDIUM,
+	ZenoEnums.ExerciseDifficulty.HARD,
+	ZenoEnums.ExerciseDifficulty.HARD,
+	ZenoEnums.ExerciseDifficulty.EASY,
+]
+
+static func get_exercises_by_difficulty(level: int) -> Array[int]:
+	var out: Array[int] = []
+	for id in get_all_exercises():
+		if ZenoEnums.get_exercise_difficulty(id) == level:
+			out.append(id)
+	return out
+
+## 5 distinct exercises, always 2 Easy / 1 Medium / 2 Hard in the order Easy, Medium, Hard, Hard,
+## Easy. Works for any difficulty tiers: it draws a mix, places Level B moves where they cannot touch
+## (Easy one first, Hard one in slot 3), and re-draws until Active, Mobility and Posture are all in it
+## and no two Level B rounds are back-to-back.
+const QUICK_BREAK_MAX_TRIES: int = 64
+
 static func draw_quick_break_mix(
 	previous_lineup: Array[int] = [],
 	rng: RandomNumberGenerator = null
@@ -35,35 +66,54 @@ static func draw_quick_break_mix(
 	if rng == null:
 		rng = RandomNumberGenerator.new()
 		rng.randomize()
+	var best: Array[int] = []
+	for _try in range(QUICK_BREAK_MAX_TRIES):
+		var lineup := _draw_shaped_lineup(previous_lineup, rng)
+		if best.is_empty():
+			best = lineup
+		if _covers_all_categories(lineup) and not _has_consecutive_level_b(lineup):
+			return lineup
+	return best
 
-	var categories := [
-		ZenoEnums.ExerciseCategory.ACTIVE,
-		ZenoEnums.ExerciseCategory.MOBILITY,
-		ZenoEnums.ExerciseCategory.POSTURE
-	]
-	var selected: Array[int] = []
+static func _draw_shaped_lineup(previous_lineup: Array[int], rng: RandomNumberGenerator) -> Array[int]:
+	var easy := _pick_distinct(get_exercises_by_difficulty(ZenoEnums.ExerciseDifficulty.EASY), 2, previous_lineup, rng)
+	var medium := _pick_distinct(get_exercises_by_difficulty(ZenoEnums.ExerciseDifficulty.MEDIUM), 1, previous_lineup, rng)
+	var hard := _pick_distinct(get_exercises_by_difficulty(ZenoEnums.ExerciseDifficulty.HARD), 2, previous_lineup, rng)
+	if easy.size() < 2 or medium.size() < 1 or hard.size() < 2:
+		return []
+	# Level B Hard move goes to slot 3 (next to Medium), Level B Easy move to slot 1, so they never touch.
+	if _is_level_b(hard[1]) and not _is_level_b(hard[0]):
+		hard.reverse()
+	var easy_b_first := _is_level_b(easy[0]) or _is_level_b(easy[1])
+	if easy_b_first and not _is_level_b(easy[0]):
+		easy.reverse()
+	elif not easy_b_first and rng.randf() < 0.5:
+		easy.reverse()
+	return [easy[0], medium[0], hard[0], hard[1], easy[1]]
 
-	# Step 1: Guarantee at least 1 exercise from each focus category
-	for cat in categories:
-		var pool := get_exercises_by_category(cat)
-		if not pool.is_empty():
-			selected.append(_weighted_pick(pool, previous_lineup, rng))
+static func _pick_distinct(pool: Array[int], count: int, prev_seen: Array[int], rng: RandomNumberGenerator) -> Array[int]:
+	var left := pool.duplicate()
+	var out: Array[int] = []
+	while out.size() < count and not left.is_empty():
+		var id := _weighted_pick(left, prev_seen, rng)
+		out.append(id)
+		left.erase(id)
+	return out
 
-	# Step 2: Fill up to 5 distinct exercises without exceeding 2 Level B rounds
-	while selected.size() < 5:
-		var remaining: Array[int] = []
-		var level_b_count := _count_level_b(selected)
-		for id in get_all_exercises():
-			if selected.has(id):
-				continue
-			if level_b_count >= 2 and ZenoEnums.get_exercise_safety_level(id) == ZenoEnums.SafetyLevel.LEVEL_B:
-				continue
-			remaining.append(id)
-		if remaining.is_empty():
-			break
-		selected.append(_weighted_pick(remaining, previous_lineup, rng))
+static func _is_level_b(id: int) -> bool:
+	return ZenoEnums.get_exercise_safety_level(id) == ZenoEnums.SafetyLevel.LEVEL_B
 
-	return _arrange_without_consecutive_level_b(selected, rng)
+static func _covers_all_categories(lineup: Array[int]) -> bool:
+	var cats := {}
+	for id in lineup:
+		cats[ZenoEnums.get_exercise_category(id)] = true
+	return cats.has(ZenoEnums.ExerciseCategory.ACTIVE) and cats.has(ZenoEnums.ExerciseCategory.MOBILITY) and cats.has(ZenoEnums.ExerciseCategory.POSTURE)
+
+static func _has_consecutive_level_b(lineup: Array[int]) -> bool:
+	for i in range(1, lineup.size()):
+		if _is_level_b(lineup[i]) and _is_level_b(lineup[i - 1]):
+			return true
+	return false
 
 ## Draws the next 5-exercise batch for an Endless Quick Break stream while ensuring no duplicate
 ## exercise and no consecutive Level B across the boundary from `last_exercise_id`.
@@ -85,26 +135,16 @@ static func draw_endless_quick_break_batch(
 		var boundary_b := prev_was_b and ZenoEnums.get_exercise_safety_level(first_id) == ZenoEnums.SafetyLevel.LEVEL_B
 		if first_id != last_exercise_id and not boundary_b:
 			return candidate
-	# Deterministic fallback: swap index 0 with a safe Level A slot whose neighbors stay non-consecutive Level B.
-	for i in range(1, candidate.size()):
-		if candidate[i] == last_exercise_id:
-			continue
-		if prev_was_b and ZenoEnums.get_exercise_safety_level(candidate[i]) == ZenoEnums.SafetyLevel.LEVEL_B:
-			continue
+	# Deterministic fallback: swap the two Easy slots (first / last) so the Easy-Medium-Hard-Hard-Easy
+	# shape is kept while the batch boundary avoids a repeat or back-to-back Level B.
+	var last_i := candidate.size() - 1
+	if last_i > 0 and candidate[last_i] != last_exercise_id \
+		and not (prev_was_b and ZenoEnums.get_exercise_safety_level(candidate[last_i]) == ZenoEnums.SafetyLevel.LEVEL_B):
 		var swapped: Array[int] = candidate.duplicate()
-		var tmp: int = swapped[0]
-		swapped[0] = swapped[i]
-		swapped[i] = tmp
-		if not _has_consecutive_level_b(swapped):
-			return swapped
+		swapped[0] = candidate[last_i]
+		swapped[last_i] = candidate[0]
+		return swapped
 	return candidate
-
-static func _has_consecutive_level_b(lineup: Array[int]) -> bool:
-	for i in range(1, lineup.size()):
-		if ZenoEnums.get_exercise_safety_level(lineup[i]) == ZenoEnums.SafetyLevel.LEVEL_B \
-			and ZenoEnums.get_exercise_safety_level(lineup[i - 1]) == ZenoEnums.SafetyLevel.LEVEL_B:
-			return true
-	return false
 
 static func _weighted_pick(pool: Array[int], prev_seen: Array[int], rng: RandomNumberGenerator) -> int:
 	var weights: Array[float] = []
@@ -120,54 +160,3 @@ static func _weighted_pick(pool: Array[int], prev_seen: Array[int], rng: RandomN
 		if roll <= accum:
 			return pool[i]
 	return pool[pool.size() - 1]
-
-static func _count_level_b(list: Array[int]) -> int:
-	var c := 0
-	for id in list:
-		if ZenoEnums.get_exercise_safety_level(id) == ZenoEnums.SafetyLevel.LEVEL_B:
-			c += 1
-	return c
-
-static func _arrange_without_consecutive_level_b(lineup: Array[int], rng: RandomNumberGenerator) -> Array[int]:
-	var level_b: Array[int] = []
-	var level_a: Array[int] = []
-	for id in lineup:
-		if ZenoEnums.get_exercise_safety_level(id) == ZenoEnums.SafetyLevel.LEVEL_B:
-			level_b.append(id)
-		else:
-			level_a.append(id)
-
-	_shuffle_array(level_a, rng)
-	_shuffle_array(level_b, rng)
-
-	if level_b.size() <= 1:
-		var combined: Array[int] = []
-		combined.append_array(level_a)
-		combined.append_array(level_b)
-		_shuffle_array(combined, rng)
-		return combined
-
-	var result: Array[int] = []
-	var b_idx := 0
-	var a_idx := 0
-	for slot in range(lineup.size()):
-		var prev_is_b := result.size() > 0 and ZenoEnums.get_exercise_safety_level(result[result.size() - 1]) == ZenoEnums.SafetyLevel.LEVEL_B
-		var remaining_slots := lineup.size() - slot
-		var remaining_b := level_b.size() - b_idx
-		if not prev_is_b and remaining_b > 0 and (remaining_b * 2 - 1 >= remaining_slots or a_idx >= level_a.size()):
-			result.append(level_b[b_idx])
-			b_idx += 1
-		elif a_idx < level_a.size():
-			result.append(level_a[a_idx])
-			a_idx += 1
-		elif b_idx < level_b.size():
-			result.append(level_b[b_idx])
-			b_idx += 1
-	return result
-
-static func _shuffle_array(arr: Array[int], rng: RandomNumberGenerator) -> void:
-	for i in range(arr.size() - 1, 0, -1):
-		var j := rng.randi_range(0, i)
-		var tmp := arr[i]
-		arr[i] = arr[j]
-		arr[j] = tmp

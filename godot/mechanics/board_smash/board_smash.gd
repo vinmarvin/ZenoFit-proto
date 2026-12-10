@@ -43,6 +43,9 @@ var _soft_hint_s: float = 0.0
 var _nudge_s: float = 0.0
 var _practice_guide: ZenoHandVisual
 var _practice_guide_time_s: float = 0.0
+## Board face normal (pointing at the player) in spec space, set when the board spawns.
+var _board_normal_spec: Vector3 = Vector3(0.0, 0.0, -1.0)
+var _board_rot_deg: Vector3 = Vector3.ZERO
 
 ## Minimum distance between consecutive boards so the next one is never in nearly the same spot.
 const MIN_SPAWN_SEPARATION_M: float = 0.12
@@ -97,6 +100,15 @@ const SOLID_PUNCH_SPEED_GENTLE: float = 0.90
 const SOLID_PUNCH_SPEED_STANDARD: float = 1.10
 const SOLID_PUNCH_SPEED_ACTIVE: float = 1.30
 const POP_IN_S: float = 0.16
+## Board tilt limits (spec/Godot degrees relative to the body): turn sideways (Y) up to 45 deg either
+## way, tip the top toward the player (X) up to 30 deg, lean like a clock hand (Z) at any angle.
+const BOARD_YAW_MAX_DEG: float = 45.0
+const BOARD_TIP_MAX_DEG: float = 30.0
+const BOARD_LEAN_MAX_DEG: float = 90.0
+## Only a centre hit breaks the board: the fist must land within this radius of the board centre
+## (measured on the board face). Gentle widens it. The fist's own size adds HAND_STRIKE_RADIUS_M / 2.
+const CENTER_ZONE_RADIUS_M: float = 0.07
+const CENTER_ZONE_GENTLE_BONUS_M: float = 0.02
 const PRACTICE_BOARD_SCALE: float = 0.80
 const PRACTICE_GUIDE_SCALE: float = 0.64
 
@@ -227,6 +239,33 @@ func update_practice_guide(dt: float) -> void:
 func _get_hit_radius() -> float:
 	return get_effective_hit_radius(maxf(0.16, preset.target_radius_m + 0.06))
 
+func get_center_zone_radius_m() -> float:
+	return CENTER_ZONE_RADIUS_M + (CENTER_ZONE_GENTLE_BONUS_M if preset.tier == ZenoEnums.DifficultyTier.GENTLE else 0.0)
+
+func get_board_rotation_deg() -> Vector3:
+	return _board_rot_deg
+
+## Spec-space face normal (toward the player) for a board rotated by `rot_deg` (Godot Euler, YXZ)
+## relative to the body. Spec is Godot with Z flipped (spec +Z = forward).
+static func board_normal_spec_for(rot_deg: Vector3) -> Vector3:
+	var b := Basis.from_euler(Vector3(deg_to_rad(rot_deg.x), deg_to_rad(rot_deg.y), deg_to_rad(rot_deg.z)))
+	var n_g := b * Vector3(0.0, 0.0, 1.0)
+	return Vector3(n_g.x, n_g.y, -n_g.z).normalized()
+
+## Distance on the board face between the board centre and the closest point of this frame's
+## knuckle path (works for straight punches and for chops that sweep across the face).
+static func off_center_distance_m(center: Vector3, normal: Vector3, tip_prev: Vector3, tip_curr: Vector3) -> float:
+	var seg := tip_curr - tip_prev
+	var t := 0.0
+	if seg.length_squared() > 1e-8:
+		t = clampf((center - tip_prev).dot(seg) / seg.length_squared(), 0.0, 1.0)
+	var rel := tip_prev + seg * t - center
+	return (rel - normal * rel.dot(normal)).length()
+
+func is_center_hit(tip_prev: Vector3, tip_curr: Vector3) -> bool:
+	return off_center_distance_m(_hit_pos_spec, _board_normal_spec, tip_prev, tip_curr) \
+		<= get_center_zone_radius_m() + ZenoGeometry.HAND_STRIKE_RADIUS_M * 0.5
+
 func update_mechanic(
 	dt: float,
 	_head_local_spec: Vector3,
@@ -298,6 +337,14 @@ func update_mechanic(
 		elif not bool(_hand_armed.get(used_hand, false)):
 			# Hand was already resting at / inside the board: it must pull back and punch again.
 			_show_soft_hint(ZenoI18n.pick("Pull back your %s fist, then punch.", "Tarik kepalan %s, lalu pukul.") % _target_hand_label())
+		elif not is_center_hit(tip_prev, tip_curr):
+			# Off-centre (edge) hit: a tilted board only splits when struck in the middle.
+			_hand_armed[used_hand] = false
+			_nudge_board()
+			_show_soft_hint(ZenoI18n.pick(
+				"Edge hit! Aim your %s fist at the centre ring.",
+				"Kena pinggir! Arahkan kepalan %s ke lingkaran tengah."
+			) % _target_hand_label())
 		elif not MechanicsMath.board_smash_is_valid_strike(strike_pos, eff_speed, _pattern, 0.16, get_min_punch_speed_mps()):
 			# Too slow (or an uppercut that is not rising): the board only wobbles; pull back and retry.
 			_hand_armed[used_hand] = false
@@ -418,11 +465,11 @@ func _spawn_board() -> void:
 	var local_rot_deg := Vector3.ZERO
 	match _pattern:
 		PATTERN_HOOK:
-			local_rot_deg = Vector3(0.0, -side_sign * 26.0, 0.0)
+			local_rot_deg = Vector3(_rng.randf_range(0.0, 10.0), -side_sign * _rng.randf_range(26.0, BOARD_YAW_MAX_DEG), 0.0)
 			_slash_dir = "right" if _active_hand == ZenoEnums.Hand.LEFT else "left"
 			status_hint = ZenoI18n.pick("Hook inward through the angled board", "Pukul hook ke dalam menembus papan miring")
 		PATTERN_UPPERCUT:
-			local_rot_deg = Vector3(18.0, 0.0, 0.0)
+			local_rot_deg = Vector3(_rng.randf_range(18.0, BOARD_TIP_MAX_DEG), _rng.randf_range(-10.0, 10.0), 0.0)
 			_slash_dir = "up"
 			status_hint = ZenoI18n.pick("Uppercut up through the high board", "Uppercut ke atas menembus papan tinggi")
 		PATTERN_CROSS:
@@ -434,13 +481,16 @@ func _spawn_board() -> void:
 				"Pukulan silang: tangan KIRI ke kanan" if _active_hand == ZenoEnums.Hand.LEFT else "Pukulan silang: tangan KANAN ke kiri"
 			)
 		PATTERN_REACH:
+			local_rot_deg = Vector3(_rng.randf_range(0.0, 8.0), _rng.randf_range(-10.0, 10.0), 0.0)
 			_slash_dir = "any"
 			status_hint = ZenoI18n.pick("Long jab: stretch your arm all the way out", "Jab jauh: julurkan lengan sampai lurus")
 		PATTERN_HIGH:
-			local_rot_deg = Vector3(-8.0, 0.0, 0.0)
+			local_rot_deg = Vector3(_rng.randf_range(0.0, 12.0), _rng.randf_range(-10.0, 10.0), 0.0)
 			_slash_dir = "any"
 			status_hint = ZenoI18n.pick("High punch: reach up a little", "Pukulan atas: julurkan sedikit ke atas")
 		_:
+			if not practice_mode:
+				local_rot_deg = Vector3(_rng.randf_range(0.0, 10.0), _rng.randf_range(-15.0, 15.0), 0.0)
 			_slash_dir = "any" if (_spawn_count % 2 == 1) else "down"
 			status_hint = ZenoI18n.pick("Reach out and punch the board in your hand's color", "Julurkan dan pukul papan yang sewarna dengan tanganmu")
 
@@ -459,7 +509,14 @@ func _spawn_board() -> void:
 		# Turn the board toward the striking shoulder: deeper crosses get a steeper angle.
 		var sh := profile.get_shoulder_local(_active_hand)
 		var across_deg := rad_to_deg(atan2(absf(sh.x - _hit_pos_spec.x), maxf(0.10, _hit_pos_spec.z - sh.z)))
-		local_rot_deg.y = -side_sign * clampf(across_deg * 0.8, 20.0, 34.0)
+		local_rot_deg.y = -side_sign * clampf(across_deg * 0.8, 20.0, BOARD_YAW_MAX_DEG)
+	if not practice_mode:
+		# Lean (Z) at any angle: the board looks different each time; aim stays the centre ring.
+		local_rot_deg.z = _rng.randf_range(-BOARD_LEAN_MAX_DEG, BOARD_LEAN_MAX_DEG)
+	local_rot_deg.x = clampf(local_rot_deg.x, 0.0, BOARD_TIP_MAX_DEG)
+	local_rot_deg.y = clampf(local_rot_deg.y, -BOARD_YAW_MAX_DEG, BOARD_YAW_MAX_DEG)
+	_board_rot_deg = local_rot_deg
+	_board_normal_spec = board_normal_spec_for(local_rot_deg)
 	_elapsed_s = 0.0
 	_nudge_s = 0.0
 	_soft_hint_s = 0.0
@@ -470,6 +527,7 @@ func _spawn_board() -> void:
 	var col := MINT_LEFT if _active_hand == ZenoEnums.Hand.LEFT else AMBER_RIGHT
 	var board := KarateBoardProp.new()
 	board.setup_board(col, "none")
+	board.attach_center_target(minf(0.105, get_center_zone_radius_m() / (PRACTICE_BOARD_SCALE if practice_mode else 1.0)))
 	if arena_root != null:
 		arena_root.add_child(board)
 	_set_node_world_pos(board, _hit_pos_spec)

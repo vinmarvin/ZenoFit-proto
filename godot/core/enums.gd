@@ -18,7 +18,8 @@ enum AppState {
 	CREDITS,
 	EXIT_CONFIRM,
 	MODE_SELECT,
-	EXERCISE_PRACTICE
+	EXERCISE_PRACTICE,
+	WEIGHT_INPUT
 }
 
 enum WorkoutMode {
@@ -76,6 +77,14 @@ enum TargetHand {
 enum SafetyLevel {
 	LEVEL_A = 0,
 	LEVEL_B = 1
+}
+
+## How demanding a move is for a new player (library tags + Quick Break 2 / 1 / 2 balance).
+## Not the same as DifficultyTier (Gentle / Standard / ... preset that scales targets).
+enum ExerciseDifficulty {
+	EASY = 0,
+	MEDIUM = 1,
+	HARD = 2
 }
 
 enum PauseReason {
@@ -385,6 +394,37 @@ static func get_exercise_category(id: int) -> int:
 			return ExerciseCategory.POSTURE
 		_:
 			return ExerciseCategory.ACTIVE
+
+## Rated by how hard a move FEELS to a seated player (not by code thresholds): team playtest +
+## pilot feedback ("Board Smash takes little effort"), arm time spent raised, body rotation on a
+## fixed chair, and how easy the motion is to understand the first time.
+static func get_exercise_difficulty(id: int) -> int:
+	match id:
+		ExerciseId.BOARD_SMASH, ExerciseId.WIDE_SPLIT, ExerciseId.HORIZON_GAZE:
+			return ExerciseDifficulty.EASY
+		ExerciseId.SKY_REACH, ExerciseId.WRIST_TWIST, ExerciseId.ORBIT_FLOW, ExerciseId.BICEP_CURL:
+			return ExerciseDifficulty.MEDIUM
+		_:
+			return ExerciseDifficulty.HARD # Torso Twist, Shoulder Press, Lateral Raise, Arm Circles
+
+static func get_exercise_difficulty_name(level: int) -> String:
+	match level:
+		ExerciseDifficulty.EASY: return ZenoI18n.pick("Easy", "Mudah")
+		ExerciseDifficulty.MEDIUM: return ZenoI18n.pick("Medium", "Sedang")
+		_: return ZenoI18n.pick("Hard", "Sulit")
+
+## Metabolic equivalent (MET) of each seated upper-body move, for the daily calorie estimate
+## (kcal = MET x body weight kg x hours). Light seated calisthenics / stretching range (~1.5-3).
+static func get_exercise_met(id: int) -> float:
+	match id:
+		ExerciseId.BOARD_SMASH: return 3.0
+		ExerciseId.SHOULDER_PRESS: return 2.8
+		ExerciseId.WIDE_SPLIT, ExerciseId.BICEP_CURL, ExerciseId.LATERAL_RAISE, ExerciseId.ARM_CIRCLES: return 2.5
+		ExerciseId.SKY_REACH, ExerciseId.ORBIT_FLOW: return 2.3
+		ExerciseId.TORSO_TWIST: return 2.0
+		ExerciseId.WRIST_TWIST: return 1.8
+		ExerciseId.HORIZON_GAZE: return 1.5
+		_: return 2.0
 
 static func get_exercise_safety_level(id: int) -> int:
 	match id:
