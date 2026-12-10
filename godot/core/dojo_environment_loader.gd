@@ -9,10 +9,17 @@ const DOJO_ENV_GLB_PATH: String = "res://assets/Environment.glb"
 const KEEP_DOJO_GROUPS: PackedStringArray = ["group3", "group4", "walls", "roof", "group7", "group8"]
 
 ## Shared GLB instantiation helper supporting both Godot ResourceLoader and headless/runtime GLTFDocument fallback.
+## Loaded GLB scenes stay cached for the whole session: otherwise freeing the last prop instance
+## (every demo / round `clear_arena`) drops the PackedScene and the next demo re-parses it from disk.
+static var _scene_cache: Dictionary = {}
+
 static func load_glb_scene(path: String, base_path: String = "res://assets/") -> Node:
+	if _scene_cache.has(path):
+		return (_scene_cache[path] as PackedScene).instantiate()
 	if ResourceLoader.exists(path):
 		var loaded := ResourceLoader.load(path)
 		if loaded is PackedScene:
+			_scene_cache[path] = loaded
 			return (loaded as PackedScene).instantiate()
 	if FileAccess.file_exists(path):
 		var bytes := FileAccess.get_file_as_bytes(path)

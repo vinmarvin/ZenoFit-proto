@@ -125,6 +125,14 @@ func _ready() -> void:
 
 	_rebuild_body_frame_from_camera()
 	GameFlow.complete_boot()
+	_start_shader_warmup()
+
+## Builds every exercise's demo + round props once, off-screen in the XR view, and keeps their
+## materials for the session so practice demos no longer recompile shaders on their first frame.
+func _start_shader_warmup() -> void:
+	var warmup := ZenoShaderWarmup.new()
+	xr_camera.add_child(warmup)
+	warmup.start(_instantiate_exercise, SessionDraw.get_all_exercises(), GameFlow.profile, GameFlow.body_frame, GameFlow.get_current_preset())
 
 ## WorldEnvironment, DirectionalLight3D, StaticSeatedReferencePlatform, SessionArena,
 ## FloatingMascotCoach, WorldUI, hand models and menu rays live in main.tscn.
