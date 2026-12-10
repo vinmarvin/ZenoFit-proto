@@ -82,16 +82,20 @@ const DISCLAIMER := [
 	"Game istirahat aktif duduk untuk pekerja layar & gamer. Bukan alat medis.",
 ]
 
-static func entry_line(e: Dictionary) -> String:
-	var title := ZenoI18n.pick(e["title"][0], e["title"][1])
+static func entry_title(e: Dictionary) -> String:
+	return ZenoI18n.pick(e["title"][0], e["title"][1])
+
+## Author + licence line under the title ("" when the entry has neither).
+static func entry_detail(e: Dictionary) -> String:
 	var by := ZenoI18n.pick(e["by"][0], e["by"][1])
 	var lic := String(e["license"])
-	var line := title
-	if by != "":
-		line += "\n   " + by
-	if lic != "":
-		line += ("  ·  " if by != "" else "\n   ") + lic
-	return line
+	if by != "" and lic != "":
+		return by + "  ·  " + lic
+	return by + lic
+
+static func entry_line(e: Dictionary) -> String:
+	var detail := entry_detail(e)
+	return entry_title(e) + ("\n   " + detail if detail != "" else "")
 
 ## Every file named by any entry (models + audio).
 static func credited_files() -> PackedStringArray:

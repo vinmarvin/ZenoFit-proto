@@ -47,6 +47,12 @@ var _settings_tab: int = 0 # 0=Comfort, 1=Input, 2=Audio, 3=Display
 var _fallback_flow: GameFlowController = null
 ## Mechanic of the running round (kept so the Pause panel can show rep progress, not a clock).
 var _round_mechanic: MechanicBase = null
+var _credits_scroll: ScrollContainer = null
+var _credits_up_btn: Button = null
+var _credits_down_btn: Button = null
+
+## One Credits arrow-button press scrolls this share of the visible height (keeps a line of overlap).
+const CREDITS_PAGE_STEP := 0.75
 
 func _gf() -> GameFlowController:
 	if flow_override != null:
@@ -1376,11 +1382,29 @@ static func _format_mm_ss(seconds_val: float) -> String:
 	return "%02d:%02d" % [int(s / 60), s % 60]
 
 ## Credits screen body: two cards built from ZenoCredits (left: team + 3D models, right: audio,
-## engine/tools and the disclaimer).
+## engine/tools and the disclaimer) inside a vertical ScrollContainer, with large Up / Down
+## buttons beside it. VR pointer input is click-only (no drag), so scrolling is done with those
+## buttons, the scrollbar, or either thumbstick (`scroll_credits`, driven from main.gd).
 func _build_credits_body() -> Control:
+	var outer := HBoxContainer.new()
+	outer.add_theme_constant_override("separation", 10)
+	outer.size_flags_vertical = Control.SIZE_EXPAND_FILL
+
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_ALWAYS
+	scroll.follow_focus = false
+	_style_credits_scrollbar(scroll.get_v_scroll_bar())
+	outer.add_child(scroll)
+	_credits_scroll = scroll
+
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 14)
+	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.add_child(row)
 	var left := _credits_card(row)
 	var right := _credits_card(row)
 
@@ -1400,7 +1424,64 @@ func _build_credits_body() -> Control:
 	right.add_child(DojoPanel3D.make_label("\n".join(tools), 14, DojoPanel3D.COL_TEXT_MUTED))
 	right.add_child(DojoPanel3D.make_label(ZenoI18n.pick(ZenoCredits.CONTACT[0], ZenoCredits.CONTACT[1]), 14, DojoPanel3D.COL_TEXT_MAIN))
 	right.add_child(DojoPanel3D.make_label(ZenoI18n.pick(ZenoCredits.DISCLAIMER[0], ZenoCredits.DISCLAIMER[1]), 15, DojoPanel3D.COL_ACCENT_TEAL))
-	return row
+
+	# Big, easy-to-hit arrow buttons for the laser pointer (each fills half the column height).
+	var arrows := VBoxContainer.new()
+	arrows.custom_minimum_size = Vector2(84.0, 0.0)
+	arrows.add_theme_constant_override("separation", 10)
+	_credits_up_btn = _btn_secondary("▲", func(): _scroll_credits_page(-1), false, 24, 0.0)
+	_credits_down_btn = _btn_secondary("▼", func(): _scroll_credits_page(1), false, 24, 0.0)
+	for b: Button in [_credits_up_btn, _credits_down_btn]:
+		b.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		arrows.add_child(b)
+	outer.add_child(arrows)
+
+	var bar := scroll.get_v_scroll_bar()
+	bar.value_changed.connect(func(_v: float): _refresh_credits_arrows())
+	bar.changed.connect(_refresh_credits_arrows)
+	_refresh_credits_arrows()
+	return outer
+
+func _style_credits_scrollbar(bar: VScrollBar) -> void:
+	bar.custom_minimum_size = Vector2(14.0, 0.0)
+	var track := StyleBoxFlat.new()
+	track.bg_color = DojoPanel3D.COL_CARD_BG
+	track.set_corner_radius_all(7)
+	var grab := StyleBoxFlat.new()
+	grab.bg_color = DojoPanel3D.COL_ACCENT_TEAL.darkened(0.25)
+	grab.set_corner_radius_all(7)
+	var grab_hi := grab.duplicate() as StyleBoxFlat
+	grab_hi.bg_color = DojoPanel3D.COL_ACCENT_TEAL
+	bar.add_theme_stylebox_override("scroll", track)
+	bar.add_theme_stylebox_override("scroll_focus", track)
+	bar.add_theme_stylebox_override("grabber", grab)
+	bar.add_theme_stylebox_override("grabber_highlight", grab_hi)
+	bar.add_theme_stylebox_override("grabber_pressed", grab_hi)
+
+func _credits_scroll_ready() -> bool:
+	return _credits_scroll != null and is_instance_valid(_credits_scroll) and _credits_scroll.is_inside_tree()
+
+## Scrolls the Credits list by `delta_px` (positive = down). No-op outside the Credits screen.
+func scroll_credits(delta_px: float) -> void:
+	if not _credits_scroll_ready() or _gf().current_state != ZenoEnums.AppState.CREDITS:
+		return
+	var bar := _credits_scroll.get_v_scroll_bar()
+	bar.value = clampf(bar.value + delta_px, bar.min_value, maxf(bar.min_value, bar.max_value - bar.page))
+
+func _scroll_credits_page(direction: int) -> void:
+	if not _credits_scroll_ready():
+		return
+	scroll_credits(float(direction) * maxf(60.0, _credits_scroll.size.y * CREDITS_PAGE_STEP))
+
+func _refresh_credits_arrows() -> void:
+	if not _credits_scroll_ready() or _credits_up_btn == null or _credits_down_btn == null:
+		return
+	var bar := _credits_scroll.get_v_scroll_bar()
+	var max_v := bar.max_value - bar.page
+	_credits_up_btn.disabled = bar.value <= bar.min_value + 0.5
+	_credits_down_btn.disabled = bar.value >= max_v - 0.5
+	for b: Button in [_credits_up_btn, _credits_down_btn]:
+		b.modulate.a = 0.35 if b.disabled else 1.0
 
 func _credits_card(parent: Control) -> VBoxContainer:
 	var card := DojoPanel3D.make_card_panel(DojoPanel3D.COL_CARD_BG, DojoPanel3D.COL_CARD_BORDER, 16, 12)
@@ -1415,4 +1496,14 @@ func _credits_card(parent: Control) -> VBoxContainer:
 func _credits_section(vb: VBoxContainer, heading: String, entries: Array) -> void:
 	vb.add_child(DojoPanel3D.make_label(heading, 15, DojoPanel3D.COL_ACCENT_TEAL))
 	for e in entries:
-		vb.add_child(DojoPanel3D.make_label(ZenoCredits.entry_line(e), 14, DojoPanel3D.COL_TEXT_MUTED))
+		var entry := VBoxContainer.new()
+		entry.add_theme_constant_override("separation", 0)
+		entry.add_child(DojoPanel3D.make_label(ZenoCredits.entry_title(e), 14, DojoPanel3D.COL_TEXT_MUTED))
+		var detail := ZenoCredits.entry_detail(e)
+		if detail != "":
+			# Hanging indent: wrapped author / licence lines stay aligned under the first one.
+			var indent := MarginContainer.new()
+			indent.add_theme_constant_override("margin_left", 12)
+			indent.add_child(DojoPanel3D.make_label(detail, 14, DojoPanel3D.COL_TEXT_MUTED))
+			entry.add_child(indent)
+		vb.add_child(entry)

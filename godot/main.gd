@@ -37,6 +37,9 @@ var _exercise_practice_guide: ExercisePracticeGuide
 const COL_LEFT_RAY := Color(0.45, 0.92, 0.80)
 const COL_RIGHT_RAY := Color(0.98, 0.80, 0.42)
 const UI_CLICK_COOLDOWN_S := 0.22
+## Credits screen: thumbstick push past this dead zone scrolls the list, up to this speed.
+const CREDITS_STICK_DEADZONE := 0.25
+const CREDITS_STICK_SPEED_PX_S := 900.0
 const TRACKING_VELOCITY_HOLD_S: float = 0.08
 ## Once a round is ready to end (rep goal met, or the timed clock hit 0 and the last object
 ## resolved) wait this long so the final break/VFX plays, then clear the arena for the rest.
@@ -416,6 +419,8 @@ func _update_tracked_poses(dt: float) -> void:
 			_handle_ui_primary_action(ZenoEnums.Hand.LEFT)
 		if just_trig_r:
 			_handle_ui_primary_action(ZenoEnums.Hand.RIGHT)
+	if Platform.is_xr_active and GameFlow.current_state == ZenoEnums.AppState.CREDITS:
+		_scroll_credits_with_thumbsticks(dt)
 
 	_prev_left_local_spec = _curr_left_local_spec
 	_prev_right_local_spec = _curr_right_local_spec
@@ -864,6 +869,19 @@ func _instantiate_exercise(exercise_id: int) -> MechanicBase:
 		ZenoEnums.ExerciseId.ARM_CIRCLES: return ArmCirclesMechanic.new()
 		ZenoEnums.ExerciseId.LATERAL_RAISE: return LateralRaiseMechanic.new()
 		_: return BoardSmashMechanic.new()
+
+## Either thumbstick scrolls the Credits list (push up = scroll up), on PICO and Quest alike.
+func _scroll_credits_with_thumbsticks(dt: float) -> void:
+	var y := 0.0
+	for ctrl: XRController3D in [left_controller, right_controller]:
+		if ctrl != null and Platform.is_controller_connected(ctrl):
+			var v := ctrl.get_vector2("primary").y
+			if absf(v) > absf(y):
+				y = v
+	if absf(y) < CREDITS_STICK_DEADZONE:
+		return
+	var strength := (absf(y) - CREDITS_STICK_DEADZONE) / (1.0 - CREDITS_STICK_DEADZONE)
+	world_ui.scroll_credits(-signf(y) * strength * CREDITS_STICK_SPEED_PX_S * dt)
 
 func _handle_ui_primary_action(hand: int) -> void:
 	if not Platform.is_xr_active:
