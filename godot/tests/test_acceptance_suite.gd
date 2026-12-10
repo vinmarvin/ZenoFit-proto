@@ -39,6 +39,7 @@ func run_all(host_root: Node = null) -> Dictionary:
 	test_ex01_board_smash()
 	test_board_smash_practice(host_root)
 	test_exercise_practices(host_root)
+	test_practice_visual_feedback(host_root)
 	test_ex02_wide_split()
 	test_ex03_sky_reach()
 	test_ex04_orbit_flow()
@@ -50,6 +51,7 @@ func run_all(host_root: Node = null) -> Dictionary:
 	test_two_set_anti_spam()
 	test_held_props_in_grip()
 	test_pause_messages()
+	test_tracking_recovery()
 	test_round_pacing_wind_down_and_rep_goals()
 	test_exercise_tuning_v11()
 	test_scoring_tempo_and_session_draw()
@@ -57,6 +59,7 @@ func run_all(host_root: Node = null) -> Dictionary:
 	test_ui_flow_hud_ergonomics_and_no_debug_strings(host_root)
 	test_localization_en_id(host_root)
 	test_background_music_tracks()
+	test_zeno_voice_clips()
 	test_gameplay_sfx_samples()
 	test_reach_scaling_and_desk_zone()
 	test_endless_mode_and_zero_scoring()
@@ -406,6 +409,22 @@ func test_board_smash_practice(host_root: Node) -> void:
 	_assert_true("BOARD-PRACTICE", continued and completed and skips_completed and replay_started and flow.current_state == ZenoEnums.AppState.EXERCISE_PREVIEW,
 		"Success persists and advances automatically, and practice can be replayed from preview")
 	arena.free()
+	var hint_arena := Node3D.new()
+	var hint_board := BoardSmashMechanic.new()
+	hint_board.setup(ZenoEnums.ExerciseId.BOARD_SMASH, flow.profile, BodyFrame.new(), flow.get_current_preset(), ZenoEnums.HandMode.BOTH_HANDS, hint_arena)
+	hint_board.start_practice()
+	var board_pos := hint_board._hit_pos_spec
+	var from := board_pos - Vector3(0.0, 0.0, 0.40)
+	var to := board_pos - Vector3(0.0, 0.0, 0.12)
+	var lap := Vector3(0.0, -0.40, 0.05)
+	hint_board.update_mechanic(0.016, Vector3.ZERO, Vector3.BACK, 0.0, lap, lap, 0.0, from, to, 2.0, 0.0, 0.0)
+	var wrong_hand_hint := hint_board.status_hint == "Use your left hand for this board."
+	_bs_frame(hint_board, 0.85, from, from, 0.0)
+	_bs_frame(hint_board, 0.016, from, to, 0.20)
+	_assert_true("BOARD-HINTS", wrong_hand_hint and hint_board.status_hint.contains("Slow push")
+		and hint_board.status_hint.contains("left hand") and hint_board._nudge_s > 0.0 and not hint_board.practice_completed,
+		"Wrong-handed punches name the correct hand, and a slow push wobbles the board and prompts a retry without scoring")
+	hint_arena.free()
 	save.delete_all_saved_data()
 	DirAccess.remove_absolute(absolute_save_dir)
 	flow._exit_tree()
@@ -454,6 +473,60 @@ func test_exercise_practices(host_root: Node) -> void:
 			])
 	test_quick_break_practice_progress(flow)
 	flow.free()
+
+func test_practice_visual_feedback(host_root: Node) -> void:
+	var arena := Node3D.new()
+	if host_root != null:
+		host_root.add_child(arena)
+	var player_hand := ZenoHandVisual.new()
+	arena.add_child(player_hand)
+	player_hand.setup(false)
+	var ghost := ZenoHandVisual.new()
+	arena.add_child(ghost)
+	ghost.setup_ghost(false, PackedFloat32Array(ZenoHandVisual.GRIP_CURLS))
+	ghost.update_ghost_trail(0.0)
+	ghost.position = Vector3(0.12, 0.0, 0.0)
+	ghost.update_ghost_trail(0.06)
+	var trail := ghost.get_node("GhostMotionTrail")
+	var first_dot := trail.get_child(1) as MeshInstance3D
+	var moving_trail := first_dot.visible and first_dot.position.is_equal_approx(Vector3.ZERO)
+	for i in range(ZenoHandVisual.GHOST_TRAIL_DOTS):
+		ghost.update_ghost_trail(0.06)
+	_assert_true("PRACTICE-TRAIL", moving_trail and not first_dot.visible and player_hand.get_node_or_null("GhostMotionTrail") == null,
+		"Only the ghost leaves a short trail, and the trail fades out when it stays still")
+
+	var wrist := WristTwistMechanic.new()
+	wrist.setup(ZenoEnums.ExerciseId.WRIST_TWIST, ComfortProfile.create_default(), BodyFrame.new(),
+		DifficultyPreset.create_for_tier(ZenoEnums.DifficultyTier.STANDARD), ZenoEnums.HandMode.BOTH_HANDS, arena, true)
+	var guide := ExercisePracticeGuide.new()
+	arena.add_child(guide)
+	guide.setup(wrist)
+	var arrows := guide.find_children("WristRotationArrow*", "MeshInstance3D", false, false)
+	_assert_true("PRACTICE-WRIST-ARROW", arrows.size() == 2 and wrist.get_practice_target_roll(ZenoEnums.Hand.LEFT) < 0.0
+		and wrist.get_practice_target_roll(ZenoEnums.Hand.RIGHT) > 0.0
+		and (arrows[0] as MeshInstance3D).mesh.get_surface_count() == 2,
+		"Wrist Twist draws a contrasting arrow for each active wrist with mirrored turn directions")
+
+	var left := wrist.get_practice_hand_position(ZenoEnums.Hand.LEFT, 0.0)
+	var right := wrist.get_practice_hand_position(ZenoEnums.Hand.RIGHT, 0.0)
+	_step_wrist_practice(wrist, left, right, 0.0, 0.0)
+	_step_wrist_practice(wrist, left, right + Vector3(0.35, 0.0, 0.0), 0.0, 0.0)
+	var position_cue := wrist.status_hint == "Bring your right hand back to the arrow."
+	_step_wrist_practice(wrist, left, right, -28.0, -28.0)
+	var direction_cue := wrist.status_hint == "Turn your right thumb the other way."
+	_step_wrist_practice(wrist, left, right, 0.0, wrist.get_practice_target_roll(ZenoEnums.Hand.RIGHT))
+	guide.step(wrist, 0.0)
+	var right_locked := wrist.is_practice_wrist_locked(ZenoEnums.Hand.RIGHT) and arrows.size() == 2 and not (arrows[1] as MeshInstance3D).visible
+	_step_wrist_practice(wrist, left, right, wrist.get_practice_target_roll(ZenoEnums.Hand.LEFT), wrist.get_practice_target_roll(ZenoEnums.Hand.RIGHT))
+	_assert_true("PRACTICE-WRIST-CUES", position_cue and direction_cue and right_locked and wrist.practice_completed,
+		"Wrist practice identifies the hand and correction, retires successful arrows individually, and still accepts a valid retry")
+	arena.free()
+
+func _step_wrist_practice(wrist: WristTwistMechanic, left: Vector3, right: Vector3, roll_left: float, roll_right: float) -> void:
+	for i in range(18):
+		wrist.update_mechanic(0.016, Vector3.ZERO, Vector3.BACK, 0.0, left, left, 0.0, right, right, 0.0, roll_left, roll_right)
+		if wrist.practice_completed:
+			return
 
 func test_quick_break_practice_progress(flow: GameFlowController) -> void:
 	var absolute_save_dir := ProjectSettings.globalize_path("user://practice_progress_test_%d" % Time.get_ticks_usec())
@@ -588,6 +661,17 @@ func test_ex03_sky_reach() -> void:
 	var p_pos := sr._pickup_pos_spec
 	var r_pos := sr._release_pos_spec
 	sr.update_mechanic(0.05, Vector3(0, 0.25, 0), Vector3(0, 0, 1), 0.0, p_pos, p_pos, 0.3, p_pos, p_pos, 0.3, 0.0, 0.0)
+	var carried_lantern := sr._active_lantern
+	sr.update_mechanic(0.10, Vector3.ZERO, Vector3.BACK, 0.0, r_pos, r_pos, 0.0, r_pos, r_pos, 0.0, 0.0, 0.0)
+	var first_fill := sr._release_progress_segments
+	sr.update_mechanic(0.10, Vector3.ZERO, Vector3.BACK, 0.0, r_pos, r_pos, 0.0, r_pos, r_pos, 0.0, 0.0, 0.0)
+	var fills_while_held := first_fill > 0 and sr._release_progress_segments > first_fill
+	sr.update_mechanic(0.18, Vector3.ZERO, Vector3.BACK, 0.0, p_pos, p_pos, 0.0, p_pos, p_pos, 0.0, 0.0, 0.0)
+	var prompts_return := sr._release_progress_segments == 0 and sr.status_hint.contains("left hand back")
+	sr.on_tracking_interrupted()
+	_assert_true("SKY-HOLD-FEEDBACK", fills_while_held and prompts_return and sr._active_lantern == carried_lantern
+		and sr._is_carrying and sr._release_hold_s == 0.0,
+		"Sky Reach fills the ring as the hold builds, names the hand after leaving it, and keeps the held lantern through tracking loss")
 	for _j in range(10):
 		sr.update_mechanic(0.05, Vector3(0, 0.25, 0), Vector3(0, 0, 1), 0.0, r_pos, r_pos, 0.2, r_pos, r_pos, 0.2, 0.0, 0.0)
 	var hits_lifted := sr._tracker().hits
@@ -1112,6 +1196,39 @@ func test_pause_messages() -> void:
 		lost_en.contains("Controller") and lost_id.contains("kontroler") and not man_en.contains("pinch") and not man_id.contains("cubit"),
 		"Pause messages are controller-only: input loss asks to reconnect the controllers; no pinch instructions"
 	)
+
+func test_tracking_recovery() -> void:
+	var flow := GameFlowController.new()
+	flow.current_state = ZenoEnums.AppState.ROUND_PLAY
+	flow.round_timer_s = 17.0
+	flow.update_missing_controllers(ZenoEnums.MissingControllers.LEFT)
+	flow.pause_session(ZenoEnums.PauseReason.INPUT_LOST)
+	var ui := ZenoWorldUI.new()
+	ui.flow_override = flow
+	ui.update_ui_display(BodyFrame.new(), null, null)
+	var left_named := ui._live_sub_lbl.text.begins_with("Left controller") and ui._resume_btn.disabled
+	flow.update_missing_controllers(ZenoEnums.MissingControllers.RIGHT)
+	ui.update_ui_display(BodyFrame.new(), null, null)
+	var right_named := ui._live_sub_lbl.text.begins_with("Right controller")
+	flow.request_resume_with_countdown()
+	flow.advance_round_timer(5.0)
+	_assert_true("TRACKING-RECOVERY", left_named and right_named and flow.current_state == ZenoEnums.AppState.PAUSED
+		and not flow.is_resume_counting_down, "Pause names the missing controller and blocks resume while tracking is unavailable")
+	flow.update_missing_controllers(ZenoEnums.MissingControllers.NONE)
+	flow.request_resume_with_countdown()
+	ui.update_ui_display(BodyFrame.new(), null, null)
+	var compact_preview := flow.is_tracking_recovery_preview() and ui.main_panel.panel_height_m < 0.20
+	flow.advance_round_timer(1.0)
+	flow.update_missing_controllers(ZenoEnums.MissingControllers.BOTH)
+	flow.advance_round_timer(3.0)
+	var canceled := not flow.is_resume_counting_down and flow.current_state == ZenoEnums.AppState.PAUSED
+	flow.update_missing_controllers(ZenoEnums.MissingControllers.NONE)
+	flow.request_resume_with_countdown()
+	flow.advance_round_timer(3.1)
+	_assert_true("TRACKING-RECOVERY", compact_preview and canceled and flow.current_state == ZenoEnums.AppState.ROUND_PLAY
+		and is_equal_approx(flow.round_timer_s, 17.0), "Restored tracking previews the target, cancels on another loss, and resumes the same round clock")
+	ui.free()
+	flow.free()
 
 func test_round_pacing_wind_down_and_rep_goals() -> void:
 	# Pacing table: only reactive/continuous exercises stay timed.
@@ -1740,6 +1857,18 @@ func test_background_music_tracks() -> void:
 	_assert_true("MUSIC-VOLUME", muted_db <= plat.MUSIC_SILENT_DB + 0.01, "Volume 0 in Settings silences background music live")
 	plat.stop_music()
 	plat.free()
+
+func test_zeno_voice_clips() -> void:
+	var clip_keys: Array[String] = ["welcome", "yay", "yippee", "finish", "high_five"]
+	for id in SessionDraw.get_all_exercises():
+		clip_keys.append(String(ZenoEnums.ExerciseId.find_key(id)).to_lower())
+	var assets_ok := true
+	var credits := ZenoCredits.credited_files()
+	for key in clip_keys:
+		var file := "%s.ogg" % key
+		var clip := load("res://assets/audio/zeno/" + file) as AudioStreamOggVorbis
+		assets_ok = assets_ok and clip != null and not clip.loop and clip.get_length() > 0.0 and clip.get_length() < 5.0 and credits.has(file)
+	_assert_true("ZENO-VOICE-ASSETS", assets_ok, "All 11 tutorial lines and five reactions are short, credited, nonlooping OGG clips")
 
 func test_reach_scaling_and_desk_zone() -> void:
 	var arena := Node3D.new()

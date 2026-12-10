@@ -10,6 +10,7 @@ const MINT_LANTERN := Color(0.45, 0.90, 0.78)
 const GOLD_LANTERN := Color(0.98, 0.85, 0.36)
 const PICKUP_RING_COL := Color(0.42, 0.88, 0.78)
 const RELEASE_HOLD_REQUIRED_S: float = 0.40
+const RELEASE_RING_SEGMENTS: int = 24
 const RESPAWN_DELAY_S: float = 0.35
 const PICKUP_DROP_BELOW_SHOULDER_M: float = 0.22
 const PICKUP_Z_M: float = 0.40
@@ -27,8 +28,8 @@ const CARRY_ABOVE_FIST_M: float = 0.15
 var _active_lantern: Node3D = null
 var _pickup_ring: Node3D = null
 var _release_ring: Node3D = null
-var _release_charge_disc: MeshInstance3D = null
-var _release_charge_mat: StandardMaterial3D = null
+var _release_progress_mesh: ImmediateMesh = null
+var _release_progress_segments: int = 0
 var _guide_nodes: Array[Node3D] = []
 
 var _active_hand: int = ZenoEnums.Hand.LEFT
@@ -38,6 +39,7 @@ var _lantern_pos_spec: Vector3 = Vector3.ZERO
 var _is_golden: bool = false
 var _is_carrying: bool = false
 var _release_hold_s: float = 0.0
+var _return_to_release_ring: bool = false
 var _elapsed_s: float = 0.0
 var _anim_s: float = 0.0
 var _respawn_timer_s: float = 0.0
@@ -136,6 +138,11 @@ func update_mechanic(
 	)
 
 	var just_picked := bool(eval["just_picked_up"])
+	var in_release_zone := bool(eval["in_release_zone"])
+	if in_release_zone:
+		_return_to_release_ring = false
+	elif _release_hold_s > 0.0:
+		_return_to_release_ring = true
 	_is_carrying = bool(eval["carrying"])
 	_release_hold_s = float(eval["hold_s"])
 	var hold_ratio := float(eval["hold_ratio"])
@@ -157,32 +164,52 @@ func update_mechanic(
 			_lantern_pos_spec = _lantern_pos_spec.lerp(target_carry, clampf(dt * 18.0, 0.0, 1.0))
 		_set_node_world_pos(_active_lantern, _lantern_pos_spec)
 		_active_lantern.rotate_y(dt * 1.4)
-		_update_release_charge_visual(hold_ratio, bool(eval["in_release_zone"]))
+		_update_release_charge_visual(hold_ratio)
 
 		if bool(eval["released"]):
 			_release_lantern()
 			return
-		elif bool(eval["in_release_zone"]):
-			status_hint = ZenoI18n.pick("Hold steady to release lantern... %.0f%%", "Tahan sebentar untuk melepas lentera... %.0f%%") % clampf(hold_ratio * 100.0, 0.0, 100.0)
+		elif in_release_zone:
+			status_hint = ZenoI18n.pick("Hold your %s hand steady until the ring fills.", "Tahan tangan %s sampai cincin terisi.") % _active_hand_label()
+		elif _return_to_release_ring:
+			status_hint = ZenoI18n.pick("Bring your %s hand back inside the sky ring.", "Bawa tangan %s kembali ke dalam cincin langit.") % _active_hand_label()
 		else:
-			status_hint = ZenoI18n.pick("Lift diagonally up to the glowing sky ring", "Angkat diagonal ke atas menuju cincin langit")
+			status_hint = ZenoI18n.pick("Lift your %s hand toward the sky ring.", "Angkat tangan %s ke arah cincin langit.") % _active_hand_label()
 	else:
 		var bob_y := sin(_anim_s * 3.0) * 0.016
 		_set_node_world_pos(_active_lantern, _pickup_pos_spec + Vector3(0.0, bob_y, 0.0))
 		_active_lantern.rotate_y(dt * 0.9)
-		_update_release_charge_visual(0.0, false)
-		var side_lbl := ZenoI18n.pick("left", "kiri") if _active_hand == ZenoEnums.Hand.LEFT else ZenoI18n.pick("right", "kanan")
-		status_hint = ZenoI18n.pick("Reach chest-low with your %s hand to scoop the lantern", "Raih setinggi dada dengan tangan %s untuk ambil lentera") % side_lbl
+		_update_release_charge_visual(0.0)
+		status_hint = _pickup_instruction()
 
-func _update_release_charge_visual(hold_ratio: float, in_zone: bool) -> void:
-	if _release_charge_disc == null or _release_charge_mat == null:
+func _active_hand_label() -> String:
+	return ZenoI18n.pick("left", "kiri") if _active_hand == ZenoEnums.Hand.LEFT else ZenoI18n.pick("right", "kanan")
+
+func _pickup_instruction() -> String:
+	return ZenoI18n.pick("Scoop up the lantern with your %s hand.", "Ambil lentera dengan tangan %s.") % _active_hand_label()
+
+func on_tracking_interrupted() -> void:
+	_return_to_release_ring = _return_to_release_ring or _release_hold_s > 0.0
+	_release_hold_s = 0.0
+	_update_release_charge_visual(0.0)
+
+func _update_release_charge_visual(hold_ratio: float) -> void:
+	if _release_progress_mesh == null:
 		return
-	var s := lerpf(0.08, 1.0, clampf(hold_ratio, 0.0, 1.0))
-	_release_charge_disc.scale = Vector3(s, 1.0, s)
-	var col := GOLD_LANTERN if _is_golden else MINT_LANTERN
-	_release_charge_mat.albedo_color = Color(col.r, col.g, col.b, 0.56 if in_zone else 0.24)
-	_release_charge_mat.emission = col
-	_release_charge_mat.emission_energy_multiplier = 0.85 if in_zone else 0.45
+	var filled := ceili(clampf(hold_ratio, 0.0, 1.0) * RELEASE_RING_SEGMENTS)
+	if filled == _release_progress_segments:
+		return
+	_release_progress_segments = filled
+	_release_progress_mesh.clear_surfaces()
+	if filled == 0:
+		return
+	_release_progress_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
+	for i in range(filled + 1):
+		var angle := TAU * float(i) / float(RELEASE_RING_SEGMENTS)
+		var radial := Vector3(sin(angle), cos(angle), 0.0)
+		_release_progress_mesh.surface_add_vertex(radial * 0.089)
+		_release_progress_mesh.surface_add_vertex(radial * 0.107)
+	_release_progress_mesh.surface_end()
 
 func _layout_guide_beads() -> void:
 	for i in range(_guide_nodes.size()):
@@ -195,8 +222,8 @@ func _retire_stage_props() -> void:
 			_retire_node(node)
 	_pickup_ring = null
 	_release_ring = null
-	_release_charge_disc = null
-	_release_charge_mat = null
+	_release_progress_mesh = null
+	_release_progress_segments = 0
 	for g in _guide_nodes:
 		if g != null:
 			_retire_node(g)
@@ -209,6 +236,7 @@ func _spawn_lantern() -> void:
 	_is_golden = (_spawn_count % 4 == 0)
 	_is_carrying = false
 	_release_hold_s = 0.0
+	_return_to_release_ring = false
 	_elapsed_s = 0.0
 
 	_compute_pair_positions()
@@ -223,16 +251,14 @@ func _spawn_lantern() -> void:
 	_set_node_world_pos(_release_ring, _release_pos_spec)
 	_release_ring.basis = Basis(Vector3.UP, body_frame.get_godot_yaw_rad()) * Basis(Vector3.RIGHT, deg_to_rad(-22.0))
 
-	var disc := CylinderMesh.new()
-	disc.top_radius = 0.105
-	disc.bottom_radius = 0.105
-	disc.height = 0.004
-	disc.radial_segments = 24
-	disc.rings = 1
-	_release_charge_mat = _make_clean_material(col, 0.50, 0.28)
-	_release_charge_disc = _attach_mesh(disc, _release_charge_mat, _release_ring)
-	_release_charge_disc.rotation_degrees = Vector3(90.0, 0.0, 0.0)
-	_update_release_charge_visual(0.0, false)
+	_release_progress_mesh = ImmediateMesh.new()
+	var progress_mat := StandardMaterial3D.new()
+	progress_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	progress_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	progress_mat.albedo_color = col.lerp(Color.WHITE, 0.60)
+	var progress_ring := _attach_mesh(_release_progress_mesh, progress_mat, _release_ring)
+	progress_ring.name = "LanternHoldProgress"
+	progress_ring.position.z = 0.008
 
 	var bead_mesh := SphereMesh.new()
 	bead_mesh.radius = 0.011
@@ -247,13 +273,12 @@ func _spawn_lantern() -> void:
 
 	_active_lantern = create_lantern_prop(col, 1.05 if _is_golden else 0.90)
 	_set_node_world_pos(_active_lantern, _lantern_pos_spec)
-	var side_lbl := ZenoI18n.pick("left", "kiri") if _active_hand == ZenoEnums.Hand.LEFT else ZenoI18n.pick("right", "kanan")
-	status_hint = ZenoI18n.pick("Reach chest-low with your %s hand to scoop the lantern", "Raih setinggi dada dengan tangan %s untuk ambil lentera") % side_lbl
+	status_hint = _pickup_instruction()
 
 func _release_lantern() -> void:
 	var bonus := 50 if _is_golden else 0
 	var res := _record_hit_and_notify(_active_hand, minf(_elapsed_s, 2.0), 2.2, _is_golden, bonus)
-	_play_haptic("play_haptic_solid_strike" if _is_golden else "play_haptic_light_touch", _active_hand)
+	_play_haptic("play_haptic_golden_lantern_release" if _is_golden else "play_haptic_lantern_release", _active_hand)
 	var col := GOLD_LANTERN if _is_golden else MINT_LANTERN
 	spawn_hit_vfx(_release_pos_spec, col)
 	status_hint = _format_hit_status(ZenoI18n.pick("Sky Lantern Released!", "Lentera Terbang!"), res)

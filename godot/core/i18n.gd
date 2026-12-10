@@ -48,6 +48,16 @@ static func get_hand_mode_name(mode: int) -> String:
 		_:
 			return pick("Both Hands", "Kedua Tangan")
 
+static func get_tracking_recovery_message(mask: int) -> String:
+	match mask:
+		ZenoEnums.MissingControllers.LEFT:
+			return pick("Left controller lost tracking. Bring it into view.", "Pelacakan kontroler kiri hilang. Bawa ke area pandang.")
+		ZenoEnums.MissingControllers.RIGHT:
+			return pick("Right controller lost tracking. Bring it into view.", "Pelacakan kontroler kanan hilang. Bawa ke area pandang.")
+		ZenoEnums.MissingControllers.BOTH:
+			return pick("Both controllers lost tracking. Bring them into view.", "Pelacakan kedua kontroler hilang. Bawa kembali ke area pandang.")
+	return pick("Tracking is back. Resume when ready.", "Pelacakan pulih. Lanjutkan saat siap.")
+
 static func get_pause_message(reason: int) -> String:
 	match reason:
 		ZenoEnums.PauseReason.AUTO_PAUSE_LAP:

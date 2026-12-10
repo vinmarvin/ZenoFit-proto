@@ -25,6 +25,7 @@ var state_before_pause: int = ZenoEnums.AppState.ROUND_PLAY
 var return_state_from_settings: int = ZenoEnums.AppState.MAIN_MENU
 var current_pause_reason: int = ZenoEnums.PauseReason.NONE
 var pause_message: String = ""
+var missing_controllers: int = ZenoEnums.MissingControllers.NONE
 
 var has_valid_calibration: bool = false
 var profile: ComfortProfile = ComfortProfile.create_default()
@@ -38,6 +39,7 @@ var settings: Dictionary = {
 	"haptics_enabled": true,
 	"haptic_intensity": 1.0,
 	"audio_volume": 0.8,
+	"zeno_voice_enabled": true,
 	"rest_reminder_minutes": 8.0,
 	"hud_distance_m": 1.65,
 	"hud_scale": 1.0,
@@ -299,6 +301,8 @@ func start_quick_break(mode: int = ZenoEnums.WorkoutMode.STANDARD) -> void:
 	begin_session()
 
 func begin_session() -> void:
+	missing_controllers = ZenoEnums.MissingControllers.NONE
+	current_pause_reason = ZenoEnums.PauseReason.NONE
 	_transition_to(ZenoEnums.AppState.SESSION_START)
 	var preset := get_current_preset()
 	adaptive_tempo = AdaptiveTempo.new(preset.start_tempo_bpm, preset.max_tempo_bpm)
@@ -391,6 +395,7 @@ func cancel_paused_exercise_practice() -> void:
 		return
 	if practice_from_preview:
 		is_resume_counting_down = false
+		current_pause_reason = ZenoEnums.PauseReason.NONE
 		practice_from_preview = false
 		practice_feedback_remaining_s = 0.0
 		open_exercise_preview(practice_exercise_id)
@@ -520,13 +525,25 @@ func pause_session(reason: int, message: String = "") -> bool:
 	return true
 
 func request_resume_with_countdown() -> void:
-	if current_state != ZenoEnums.AppState.PAUSED:
+	if current_state != ZenoEnums.AppState.PAUSED or is_resume_counting_down \
+		or missing_controllers != ZenoEnums.MissingControllers.NONE:
 		return
 	is_resume_counting_down = true
 	resume_countdown_remaining_s = RESUME_COUNTDOWN_SECONDS
 
+func update_missing_controllers(mask: int) -> void:
+	missing_controllers = mask
+	if mask != ZenoEnums.MissingControllers.NONE and is_resume_counting_down:
+		is_resume_counting_down = false
+		resume_countdown_remaining_s = 0.0
+
+func is_tracking_recovery_preview() -> bool:
+	return current_state == ZenoEnums.AppState.PAUSED and current_pause_reason == ZenoEnums.PauseReason.INPUT_LOST \
+		and is_resume_counting_down and missing_controllers == ZenoEnums.MissingControllers.NONE
+
 func finish_session_to_results() -> void:
 	is_resume_counting_down = false
+	current_pause_reason = ZenoEnums.PauseReason.NONE
 	var plat := _get_platform()
 	if plat != null:
 		plat.set_passthrough(false)
@@ -565,6 +582,7 @@ func finish_session_to_results() -> void:
 func return_to_main_menu() -> void:
 	_reset_round_end_state()
 	is_resume_counting_down = false
+	current_pause_reason = ZenoEnums.PauseReason.NONE
 	practice_from_preview = false
 	practice_feedback_remaining_s = 0.0
 	var plat := _get_platform()

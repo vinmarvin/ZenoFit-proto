@@ -33,6 +33,11 @@ const ANGLE_TOL_DEG: float = 20.0
 ## Slow forearm drift during a rep drags the steady-zone anchor along (m/s), so posture creep
 ## never blocks a correct roll; a fast swing still leaves the zone.
 const ANCHOR_DRIFT_RATE_MPS: float = 0.05
+const PRACTICE_HINT_SETTLE_S: float = 0.20
+const PRACTICE_TURN_STARTED_DEG: float = 10.0
+
+## Higher priority wins when the two wrists need different corrections.
+enum PracticeCorrection { NONE, FARTHER, EASE_BACK, REVERSE, RETURN_TO_ARROW }
 
 var _left_dial: Dictionary = {}
 var _right_dial: Dictionary = {}
@@ -49,6 +54,8 @@ var _hold_r: float = 0.0
 var _done_l: bool = false
 var _done_r: bool = false
 var _elapsed_s: float = 0.0
+var _practice_hint_candidate: String = ""
+var _practice_hint_elapsed_s: float = 0.0
 ## Held fans and target ghost fans ([left, right]; null when unused or ChineseFan.glb missing).
 var fans: Array[TessenProp] = [null, null]
 var ghost_fans: Array[TessenProp] = [null, null]
@@ -89,10 +96,18 @@ func get_practice_hand_position(hand: int, _phase: float) -> Vector3:
 	return _anchor_l if hand == ZenoEnums.Hand.LEFT else _anchor_r
 
 func get_practice_hand_roll(hand: int, phase: float) -> float:
-	return _target_deg_for(hand) * practice_motion_progress(phase)
+	return get_practice_target_roll(hand) * practice_motion_progress(phase)
+
+func get_practice_target_roll(hand: int) -> float:
+	return _target_deg_for(hand)
+
+func is_practice_wrist_locked(hand: int) -> bool:
+	return _done_l if hand == ZenoEnums.Hand.LEFT else _done_r
 
 func _on_start() -> void:
 	_target_sign = 1.0
+	_practice_hint_candidate = ""
+	_practice_hint_elapsed_s = 0.0
 	_reset_rep_state()
 	_elapsed_s = 0.0
 	_update_anchor_positions()
@@ -106,7 +121,7 @@ func _on_start() -> void:
 		_face_player(_right_dial["root"] as Node3D)
 	_update_fans(_home_l, _home_r, 0.0, 0.0)
 	_update_target_markers()
-	status_hint = ZenoEnums.get_exercise_cue(exercise_id)
+	status_hint = _get_practice_instruction() if practice_mode else ZenoEnums.get_exercise_cue(exercise_id)
 
 func _spawn_fans(hand: int) -> bool:
 	if arena_root == null:
@@ -222,18 +237,19 @@ func _scale_marker(dial: Dictionary, ratio: float) -> void:
 	if pivot != null and pivot.get_child_count() > 0:
 		(pivot.get_child(0) as Node3D).scale = Vector3.ONE * lerpf(1.0, 1.7, clampf(ratio, 0.0, 1.0))
 
-## Hold timer for one hand; returns [new_hold, done, in_zone].
+## Hold timer for one hand; returns [new_hold, done, in_zone, angle_reached].
 func _step_hand(hand_pos: Vector3, rep_anchor: Vector3, home: Vector3, roll_deg: float, target_deg: float, hold: float, done: bool, dt: float) -> Array:
 	var ev := MechanicsMath.wrist_twist_evaluate(hand_pos, rep_anchor, roll_deg, target_deg, REP_ZONE_RADIUS_M, ANGLE_TOL_DEG)
 	var in_zone := bool(ev["in_zone"]) and hand_pos.distance_to(home) <= HOME_ZONE_RADIUS_M
+	var angle_reached := in_zone and bool(ev["angle_reached"])
 	if done:
-		return [hold, true, in_zone]
-	if in_zone and bool(ev["angle_reached"]):
+		return [hold, true, in_zone, angle_reached]
+	if angle_reached:
 		hold += dt
 	else:
 		# Drain slowly: a one-frame tracking wobble at the marker must not wipe the hold.
 		hold = maxf(0.0, hold - dt * 0.25)
-	return [hold, hold >= HOLD_REQUIRED_S, in_zone]
+	return [hold, hold >= HOLD_REQUIRED_S, in_zone, angle_reached]
 
 func update_mechanic(
 	dt: float,
@@ -275,7 +291,10 @@ func update_mechanic(
 		_set_node_world_pos(_right_dial["root"] as Node3D, _anchor_r)
 		(_right_dial["needle"] as Node3D).rotation.z = deg_to_rad(-right_roll_deg)
 
-	var zone_ok := true
+	var left_in_zone := true
+	var right_in_zone := true
+	var left_angle_reached := false
+	var right_angle_reached := false
 	if _uses_left():
 		var sl := _step_hand(curr_left_local_spec, _rep_anchor_l, _home_l, left_roll_deg, _target_deg_for(ZenoEnums.Hand.LEFT), _hold_l, _done_l, dt)
 		_hold_l = sl[0]
@@ -285,7 +304,8 @@ func update_mechanic(
 			_tint_marker(_left_dial, true)
 			_on_hand_locked(ZenoEnums.Hand.LEFT)
 		elif not _done_l:
-			zone_ok = zone_ok and bool(sl[2])
+			left_in_zone = bool(sl[2])
+			left_angle_reached = bool(sl[3])
 	if _uses_right():
 		var sr := _step_hand(curr_right_local_spec, _rep_anchor_r, _home_r, right_roll_deg, _target_deg_for(ZenoEnums.Hand.RIGHT), _hold_r, _done_r, dt)
 		_hold_r = sr[0]
@@ -295,7 +315,8 @@ func update_mechanic(
 			_tint_marker(_right_dial, true)
 			_on_hand_locked(ZenoEnums.Hand.RIGHT)
 		elif not _done_r:
-			zone_ok = zone_ok and bool(sr[2])
+			right_in_zone = bool(sr[2])
+			right_angle_reached = bool(sr[3])
 	_update_fans(curr_left_local_spec, curr_right_local_spec, left_roll_deg, right_roll_deg)
 
 	var all_done := (_done_l or not _uses_left()) and (_done_r or not _uses_right())
@@ -304,7 +325,16 @@ func update_mechanic(
 		_update_fans(curr_left_local_spec, curr_right_local_spec, left_roll_deg, right_roll_deg)
 		return
 
-	if not zone_ok:
+	if practice_mode:
+		var left_correction := _classify_practice_turn(ZenoEnums.Hand.LEFT, left_roll_deg, left_in_zone, left_angle_reached) \
+			if _uses_left() and not _done_l else PracticeCorrection.NONE
+		var right_correction := _classify_practice_turn(ZenoEnums.Hand.RIGHT, right_roll_deg, right_in_zone, right_angle_reached) \
+			if _uses_right() and not _done_r else PracticeCorrection.NONE
+		var side := ZenoEnums.Hand.RIGHT if right_correction > left_correction else ZenoEnums.Hand.LEFT
+		_update_practice_hint(_get_wrist_correction(side, maxi(left_correction, right_correction)), dt)
+		return
+
+	if not (left_in_zone and right_in_zone):
 		status_hint = ZenoI18n.pick("Keep forearms steady — rotate only the wrists", "Jaga lengan bawah tetap diam — putar pergelangan saja")
 		return
 
@@ -323,6 +353,49 @@ func update_mechanic(
 		status_hint = ZenoI18n.pick("Turn both thumbs outward to the gold marker", "Putar kedua jempol ke luar sampai tanda emas")
 	else:
 		status_hint = ZenoI18n.pick("Turn both thumbs inward to the gold marker", "Putar kedua jempol ke dalam sampai tanda emas")
+
+func _get_practice_instruction() -> String:
+	return ZenoI18n.pick("Keep your forearm still and turn your wrist along the arrow.", "Jaga lengan bawah tetap diam dan putar pergelangan mengikuti panah.")
+
+func _classify_practice_turn(hand: int, roll_deg: float, in_zone: bool, angle_reached: bool) -> int:
+	if not in_zone:
+		return PracticeCorrection.RETURN_TO_ARROW
+	if angle_reached:
+		return PracticeCorrection.NONE
+	var target := _target_deg_for(hand)
+	var progress := wrapf(roll_deg, -180.0, 180.0) * signf(target)
+	if progress < -PRACTICE_TURN_STARTED_DEG:
+		return PracticeCorrection.REVERSE
+	if progress > absf(target):
+		return PracticeCorrection.EASE_BACK
+	if progress > PRACTICE_TURN_STARTED_DEG:
+		return PracticeCorrection.FARTHER
+	return PracticeCorrection.NONE
+
+func _get_wrist_correction(hand: int, correction: int) -> String:
+	var side := ZenoI18n.pick("left", "kiri") if hand == ZenoEnums.Hand.LEFT else ZenoI18n.pick("right", "kanan")
+	match correction:
+		PracticeCorrection.RETURN_TO_ARROW:
+			return ZenoI18n.pick("Bring your %s hand back to the arrow.", "Bawa kembali tangan %s ke panah.") % side
+		PracticeCorrection.REVERSE:
+			return ZenoI18n.pick("Turn your %s thumb the other way.", "Putar jempol %s ke arah sebaliknya.") % side
+		PracticeCorrection.EASE_BACK:
+			return ZenoI18n.pick("Ease your %s wrist back to the arrow.", "Putar balik pergelangan %s pelan ke arah panah.") % side
+		PracticeCorrection.FARTHER:
+			return ZenoI18n.pick("Turn your %s thumb a little farther along the arrow.", "Putar jempol %s sedikit lagi mengikuti panah.") % side
+	return ""
+
+func _update_practice_hint(correction: String, dt: float) -> void:
+	var next_hint := correction if not correction.is_empty() else _get_practice_instruction()
+	if correction.is_empty() and _uses_left() and _uses_right() and (_done_l != _done_r):
+		var side := ZenoI18n.pick("right", "kanan") if _done_l else ZenoI18n.pick("left", "kiri")
+		next_hint = ZenoI18n.pick("Now follow the arrow with your %s wrist.", "Sekarang ikuti panah dengan pergelangan %s.") % side
+	if next_hint != _practice_hint_candidate:
+		_practice_hint_candidate = next_hint
+		_practice_hint_elapsed_s = 0.0
+	_practice_hint_elapsed_s += dt
+	if _practice_hint_elapsed_s >= PRACTICE_HINT_SETTLE_S:
+		status_hint = next_hint
 
 func _on_hand_locked(hand: int) -> void:
 	_play_haptic("play_haptic_light_touch", hand)

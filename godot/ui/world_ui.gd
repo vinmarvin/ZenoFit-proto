@@ -24,10 +24,12 @@ var _live_score_lbl: Label = null
 var _live_timer_lbl: Label = null
 var _live_progress: ProgressBar = null
 var _live_bottom_cue_lbl: Label = null
+var _resume_btn: Button = null
 var _last_built_state: int = -1
 var _last_built_cal_step: int = -1
 var _last_built_pause_reason: int = -1
 var _last_built_workout_mode: int = -1
+var _last_built_recovery_preview: bool = false
 
 # Desktop-only helper bar (strictly hidden in VR)
 var _canvas_layer: CanvasLayer
@@ -211,6 +213,7 @@ func _rebuild_all_panels(cal_ctrl: CalibrationController = null) -> void:
 	_last_built_state = state
 	_last_built_pause_reason = gf.current_pause_reason
 	_last_built_workout_mode = gf.workout_mode
+	_last_built_recovery_preview = gf.is_tracking_recovery_preview()
 	if cal_ctrl != null:
 		_last_built_cal_step = cal_ctrl.current_step
 
@@ -219,19 +222,20 @@ func _rebuild_all_panels(cal_ctrl: CalibrationController = null) -> void:
 		or state == ZenoEnums.AppState.ROUND_PLAY
 		or state == ZenoEnums.AppState.ROUND_OUTRO
 	)
-	var compact_hud := in_round or state == ZenoEnums.AppState.EXERCISE_PRACTICE
+	var compact_hud := in_round or state == ZenoEnums.AppState.EXERCISE_PRACTICE or _last_built_recovery_preview
+	var wrist_practice := state == ZenoEnums.AppState.EXERCISE_PRACTICE and gf.practice_exercise_id == ZenoEnums.ExerciseId.WRIST_TWIST
 	if _round_quick_bar != null:
 		_round_quick_bar.visible = in_round
 
 	main_panel.visible = true
-	bottom_cue_panel.visible = in_round
+	bottom_cue_panel.visible = in_round or wrist_practice
 
 	if compact_hud:
 		main_panel.set_panel_dimensions(1.14, 0.16, Vector2i(1020, 144))
 		main_panel.position = Vector3(0.0, 0.45, 0.0)
 		bottom_cue_panel.position = Vector3(0.0, -0.45, 0.0)
-		if in_round:
-			_build_bottom_cue_bar()
+		if bottom_cue_panel.visible:
+			_build_bottom_cue_bar(26 if wrist_practice else 18)
 	elif state == ZenoEnums.AppState.PAUSED:
 		main_panel.set_panel_dimensions(0.96, 0.72, Vector2i(920, 690))
 		main_panel.position = Vector3(-0.08, 0.0, 0.0)
@@ -247,12 +251,12 @@ func _rebuild_all_panels(cal_ctrl: CalibrationController = null) -> void:
 
 	_build_main_panel(state, cal_ctrl)
 
-func _build_bottom_cue_bar() -> void:
+func _build_bottom_cue_bar(font_size: int) -> void:
 	bottom_cue_panel.clear_content()
 	var box := bottom_cue_panel.get_content_box()
 	_live_bottom_cue_lbl = DojoPanel3D.make_label(
 		ZenoI18n.pick("Stay within your comfortable seated range", "Tetap dalam jangkauan duduk yang nyaman"),
-		18, DojoPanel3D.COL_TEXT_MAIN, HORIZONTAL_ALIGNMENT_CENTER
+		font_size, DojoPanel3D.COL_TEXT_MAIN, HORIZONTAL_ALIGNMENT_CENTER
 	)
 	_live_bottom_cue_lbl.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_live_bottom_cue_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
@@ -296,6 +300,7 @@ func _build_main_panel(state: int, cal_ctrl: CalibrationController) -> void:
 	_live_score_lbl = null
 	_live_timer_lbl = null
 	_live_progress = null
+	_resume_btn = null
 	var box := main_panel.get_content_box()
 	var gf := _gf()
 
@@ -614,10 +619,13 @@ func _build_main_panel(state: int, cal_ctrl: CalibrationController) -> void:
 			var practice_leave := _btn_secondary(leave_label, gf.leave_exercise_practice)
 			practice_leave.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 			practice_row.add_child(practice_leave)
-			_live_sub_lbl = DojoPanel3D.make_label("", 23, DojoPanel3D.COL_ACCENT_TEAL)
-			_live_sub_lbl.size_flags_vertical = Control.SIZE_EXPAND_FILL
-			_live_sub_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-			box.add_child(_live_sub_lbl)
+			if gf.practice_exercise_id == ZenoEnums.ExerciseId.WRIST_TWIST:
+				practice_row.size_flags_vertical = Control.SIZE_EXPAND_FILL
+			else:
+				_live_sub_lbl = DojoPanel3D.make_label("", 23, DojoPanel3D.COL_ACCENT_TEAL)
+				_live_sub_lbl.size_flags_vertical = Control.SIZE_EXPAND_FILL
+				_live_sub_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+				box.add_child(_live_sub_lbl)
 
 		ZenoEnums.AppState.ROUND_INTRO, ZenoEnums.AppState.ROUND_PLAY, ZenoEnums.AppState.ROUND_OUTRO:
 			var ex := gf.get_current_exercise_id()
@@ -663,14 +671,25 @@ func _build_main_panel(state: int, cal_ctrl: CalibrationController) -> void:
 			box.add_child(_live_progress)
 
 		ZenoEnums.AppState.PAUSED:
+			if gf.is_tracking_recovery_preview():
+				_live_title_lbl = DojoPanel3D.make_label("", 27, DojoPanel3D.COL_TEXT_MAIN, HORIZONTAL_ALIGNMENT_CENTER)
+				box.add_child(_live_title_lbl)
+				box.add_child(DojoPanel3D.make_label(
+					ZenoI18n.pick("Find your target before moving.", "Lihat target sebelum bergerak."),
+					21, DojoPanel3D.COL_ACCENT_TEAL, HORIZONTAL_ALIGNMENT_CENTER
+				))
+				return
 			if gf.state_before_pause == ZenoEnums.AppState.EXERCISE_PRACTICE:
 				box.add_child(DojoPanel3D.make_label(ZenoI18n.pick("Practice paused", "Tutorial dijeda"), 25, DojoPanel3D.COL_ACCENT_TEAL, HORIZONTAL_ALIGNMENT_CENTER))
 				_live_title_lbl = DojoPanel3D.make_label("", 36, DojoPanel3D.COL_TEXT_MAIN, HORIZONTAL_ALIGNMENT_CENTER)
 				box.add_child(_live_title_lbl)
-				box.add_child(DojoPanel3D.make_label(
+				_live_sub_lbl = DojoPanel3D.make_label(
 					ZenoI18n.get_pause_message(gf.current_pause_reason), 18, DojoPanel3D.COL_TEXT_MUTED, HORIZONTAL_ALIGNMENT_CENTER
-				))
-				box.add_child(_btn_primary(ZenoI18n.pick("Resume Practice", "Lanjutkan Tutorial"), gf.request_resume_with_countdown, 21, 60.0))
+				)
+				box.add_child(_live_sub_lbl)
+				_resume_btn = _btn_primary(ZenoI18n.pick("Resume Practice", "Lanjutkan Tutorial"), gf.request_resume_with_countdown, 21, 60.0)
+				_resume_btn.disabled = gf.missing_controllers != ZenoEnums.MissingControllers.NONE
+				box.add_child(_resume_btn)
 				var cancel_label := ZenoI18n.pick("Back to Preview", "Kembali ke Pratinjau") if gf.practice_from_preview else ZenoI18n.pick("Main Menu", "Menu Utama")
 				box.add_child(_btn_secondary(cancel_label, gf.cancel_paused_exercise_practice))
 				return
@@ -728,10 +747,9 @@ func _build_main_panel(state: int, cal_ctrl: CalibrationController) -> void:
 
 			var resume_h := 52.0 if endless_paused else 60.0
 			var grid_h := 46.0 if endless_paused else 50.0
-			if gf.current_pause_reason == ZenoEnums.PauseReason.INPUT_LOST:
-				box.add_child(_btn_primary(ZenoI18n.pick("Controllers Back — Resume", "Kontroler Tersambung — Lanjut"), func(): gf.request_resume_with_countdown(), 20 if endless_paused else 21, resume_h))
-			else:
-				box.add_child(_btn_primary(ZenoI18n.pick("Resume Workout", "Lanjutkan Latihan"), func(): gf.request_resume_with_countdown(), 20 if endless_paused else 21, resume_h))
+			_resume_btn = _btn_primary(ZenoI18n.pick("Resume Workout", "Lanjutkan Latihan"), gf.request_resume_with_countdown, 20 if endless_paused else 21, resume_h)
+			_resume_btn.disabled = gf.missing_controllers != ZenoEnums.MissingControllers.NONE
+			box.add_child(_resume_btn)
 
 			if endless_paused:
 				box.add_child(_btn_secondary(
@@ -1031,6 +1049,7 @@ func _populate_settings_tab(dvb: VBoxContainer) -> void:
 
 		2: # Audio
 			var vol := clampf(float(gf.settings.get("audio_volume", 0.8)), 0.0, 1.0)
+			var voice_enabled := bool(gf.settings.get("zeno_voice_enabled", true))
 			dvb.add_child(DojoPanel3D.make_label("Audio", 24, DojoPanel3D.COL_TEXT_MAIN))
 			dvb.add_child(DojoPanel3D.make_label(ZenoI18n.pick("Master Sound Volume: %.0f%%", "Volume Utama: %.0f%%") % (vol * 100.0), 19, DojoPanel3D.COL_TEXT_MAIN))
 			dvb.add_child(DojoPanel3D.make_progress_bar(vol))
@@ -1051,6 +1070,14 @@ func _populate_settings_tab(dvb: VBoxContainer) -> void:
 				_rebuild_all_panels()
 			, false, 17, 48.0))
 			dvb.add_child(row)
+			var voice_state := ZenoI18n.pick("On", "Aktif") if voice_enabled else ZenoI18n.pick("Off", "Nonaktif")
+			dvb.add_child(_btn_secondary(ZenoI18n.pick("Zeno's Voice: %s", "Suara Zeno (Inggris): %s") % voice_state, func():
+				gf.settings["zeno_voice_enabled"] = not voice_enabled
+				if _plat() != null:
+					_plat().zeno_voice_enabled = not voice_enabled
+				_save().save_settings(gf.settings)
+				_rebuild_all_panels()
+			, voice_enabled, 17, 48.0))
 
 		3: # Language & HUD
 			var dist := clampf(float(gf.settings.get("hud_distance_m", 1.65)), 1.30, 2.20)
@@ -1190,6 +1217,7 @@ func update_ui_display(
 	var cal_step := calibration_ctrl.current_step if calibration_ctrl != null else -1
 	if _last_built_state != gf.current_state \
 		or _last_built_workout_mode != gf.workout_mode \
+		or _last_built_recovery_preview != gf.is_tracking_recovery_preview() \
 		or (gf.current_state == ZenoEnums.AppState.CALIBRATION and _last_built_cal_step != cal_step) \
 		or (gf.current_state == ZenoEnums.AppState.PAUSED and _last_built_pause_reason != gf.current_pause_reason):
 		_rebuild_all_panels(calibration_ctrl)
@@ -1201,6 +1229,7 @@ func update_ui_display(
 		or gf.current_state == ZenoEnums.AppState.ROUND_PLAY
 		or gf.current_state == ZenoEnums.AppState.ROUND_OUTRO
 		or gf.current_state == ZenoEnums.AppState.EXERCISE_PRACTICE
+		or gf.is_tracking_recovery_preview()
 	)
 
 	# Anchored strictly in stationary BodyFrame (completely immune to camera head turns)
@@ -1231,8 +1260,12 @@ func update_ui_display(
 				_live_title_lbl.text = calibration_ctrl.get_step_instruction()
 
 		ZenoEnums.AppState.EXERCISE_PRACTICE:
-			if _live_sub_lbl != null and active_mechanic != null:
-				_live_sub_lbl.text = ZenoI18n.pick("Movement detected!", "Gerakan terdeteksi!") if active_mechanic.practice_completed else active_mechanic.status_hint
+			var cue := _live_bottom_cue_lbl if gf.practice_exercise_id == ZenoEnums.ExerciseId.WRIST_TWIST else _live_sub_lbl
+			if cue != null and active_mechanic != null:
+				if gf.missing_controllers != ZenoEnums.MissingControllers.NONE:
+					cue.text = ZenoI18n.get_tracking_recovery_message(gf.missing_controllers)
+				else:
+					cue.text = ZenoI18n.pick("Movement detected!", "Gerakan terdeteksi!") if active_mechanic.practice_completed else active_mechanic.status_hint
 
 		ZenoEnums.AppState.ROUND_INTRO:
 			var ex := gf.get_current_exercise_id()
@@ -1308,7 +1341,10 @@ func update_ui_display(
 				if _live_progress != null:
 					_live_progress.value = clampf((1.0 - gf.round_timer_s / maxf(1.0, total_play)) * 100.0, 0.0, 100.0)
 			if _live_bottom_cue_lbl != null:
-				_live_bottom_cue_lbl.text = active_mechanic.status_hint if (active_mechanic != null and not active_mechanic.status_hint.is_empty()) else ZenoEnums.get_exercise_cue(ex)
+				if gf.missing_controllers != ZenoEnums.MissingControllers.NONE:
+					_live_bottom_cue_lbl.text = ZenoI18n.get_tracking_recovery_message(gf.missing_controllers)
+				else:
+					_live_bottom_cue_lbl.text = active_mechanic.status_hint if (active_mechanic != null and not active_mechanic.status_hint.is_empty()) else ZenoEnums.get_exercise_cue(ex)
 
 		ZenoEnums.AppState.ROUND_OUTRO:
 			if _live_title_lbl != null:
@@ -1323,6 +1359,12 @@ func update_ui_display(
 				_live_bottom_cue_lbl.text = ZenoI18n.pick("Take a calm breath", "Tarik napas perlahan")
 
 		ZenoEnums.AppState.PAUSED:
+			var input_missing := gf.missing_controllers != ZenoEnums.MissingControllers.NONE
+			if _resume_btn != null:
+				_resume_btn.disabled = input_missing
+			if _live_sub_lbl != null:
+				_live_sub_lbl.text = ZenoI18n.get_tracking_recovery_message(gf.missing_controllers) \
+					if input_missing or gf.current_pause_reason == ZenoEnums.PauseReason.INPUT_LOST else ZenoI18n.get_pause_message(gf.current_pause_reason)
 			if _live_title_lbl != null:
 				if gf.is_resume_counting_down:
 					_live_title_lbl.text = ZenoI18n.pick("Resuming in %.0f...", "Lanjut dalam %.0f...") % ceilf(maxf(0.1, gf.resume_countdown_remaining_s))

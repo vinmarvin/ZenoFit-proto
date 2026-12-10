@@ -244,6 +244,10 @@ func get_practice_hand_position(hand: int, phase: float) -> Vector3:
 	var center := _center_l_spec if is_left else _center_r_spec
 	return _sample_circle(center, PI * 0.5 + _set_dir_sign() * TAU * phase, is_left)
 
+func on_tracking_interrupted() -> void:
+	_has_prev_l = false
+	_has_prev_r = false
+
 func get_checkpoint_index(is_left: bool) -> int:
 	return _ckpt_idx_l if is_left else _ckpt_idx_r
 

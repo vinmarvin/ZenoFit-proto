@@ -74,6 +74,7 @@ var _has_prev_head_yaw: bool = false
 var _head_yaw_speeds: Array[float] = [0.0, 0.0, 0.0, 0.0, 0.0]
 var _active_mech_dist_offset_m: float = 0.0
 var _input_lost_timer_s: float = 0.0
+const INPUT_LOST_PAUSE_S: float = 2.5
 var _round_end_ready_s: float = 0.0
 var _hand_trail_timer_s: float = 0.0
 var _active_ui_hand: int = ZenoEnums.Hand.RIGHT
@@ -101,6 +102,7 @@ func _enter_tree() -> void:
 	Platform.tracking_origin_recentered.connect(_on_tracking_origin_recentered)
 	Platform.app_focus_lost.connect(_on_app_focus_lost)
 	Platform.audio_volume = float(GameFlow.settings.get("audio_volume", 0.8))
+	Platform.zeno_voice_enabled = bool(GameFlow.settings.get("zeno_voice_enabled", true))
 	Platform.haptics_enabled = bool(GameFlow.settings.get("haptics_enabled", true))
 	Platform.set_display_refresh_hz(float(GameFlow.get_display_refresh_hz()))
 
@@ -191,7 +193,7 @@ func _update_menu_ray_visual(
 
 ## Raycast pointers are strictly OFF during ROUND_PLAY.
 func is_ui_raycast_enabled() -> bool:
-	return GameFlow.current_state != ZenoEnums.AppState.ROUND_PLAY
+	return GameFlow.current_state != ZenoEnums.AppState.ROUND_PLAY and not GameFlow.is_tracking_recovery_preview()
 
 func _rebuild_body_frame_from_camera() -> void:
 	var head_spec := SpecSpace.to_spec(xr_camera.global_position)
@@ -235,6 +237,7 @@ func _process(delta: float) -> void:
 	_handle_desktop_simulator_input(delta)
 	_sync_xr_camera_body_frame()
 	_update_tracked_poses(delta)
+	var tracking_ready := _update_controller_recovery(delta)
 
 	var active_hand_view := (
 		GameFlow.current_state == ZenoEnums.AppState.CALIBRATION
@@ -249,19 +252,19 @@ func _process(delta: float) -> void:
 		_orient_hand_visual(right_tip_visual, _right_world_pos, _right_pose_basis, delta)
 
 	_sync_dojo_floor_transform()
-	GameFlow.advance_round_timer(delta)
+	if tracking_ready:
+		GameFlow.advance_round_timer(delta)
 
-	if arena_root != null:
-		arena_root.visible = _is_in_active_round()
+	_sync_arena_for_recovery(tracking_ready)
 
-	if GameFlow.current_state == ZenoEnums.AppState.ROUND_PLAY:
+	if tracking_ready and GameFlow.current_state == ZenoEnums.AppState.ROUND_PLAY:
 		_evaluate_safety_monitors(delta)
-		if active_mechanic != null and GameFlow.current_state == ZenoEnums.AppState.ROUND_PLAY:
+		if active_mechanic != null and GameFlow.current_state == ZenoEnums.AppState.ROUND_PLAY and _missing_required_controller_mask() == 0:
 			_update_active_mechanic(delta, false)
 			reach_diag.update_round(delta, GameFlow.profile, active_mechanic, _curr_left_local_spec, _curr_right_local_spec, _left_tracked, _right_tracked)
 			_step_round_end(delta)
 			_update_hand_motion_trails(delta)
-	elif GameFlow.current_state == ZenoEnums.AppState.EXERCISE_PRACTICE:
+	elif tracking_ready and GameFlow.current_state == ZenoEnums.AppState.EXERCISE_PRACTICE:
 		_step_exercise_practice(delta)
 
 	mascot_coach.update_coach(
@@ -557,67 +560,95 @@ func _step_exercise_practice(dt: float) -> void:
 	var board := practice as BoardSmashMechanic
 	if board != null:
 		board.update_practice_guide(dt)
-	var tracked := not _practice_controller_missing()
-	if not tracked:
-		_reset_head_yaw_speeds()
-		if board != null:
-			board.reset_practice_arming()
-	if tracked and _practice_has_previous_pose and dt > 0.0 and dt <= 0.25:
+	if _practice_has_previous_pose and dt > 0.0 and dt <= 0.25:
 		_update_active_mechanic(dt, true)
 		if practice.practice_completed:
 			GameFlow.complete_exercise_practice()
 	if _exercise_practice_guide != null:
 		_exercise_practice_guide.step(practice, dt)
-	_practice_has_previous_pose = tracked
+	_practice_has_previous_pose = true
 
-func _practice_controller_missing() -> bool:
+func _missing_required_controller_mask() -> int:
 	if not Platform.is_xr_active or active_mechanic == null or not active_mechanic.requires_hands():
-		return false
-	var board := active_mechanic as BoardSmashMechanic
-	if board != null:
-		return not (_left_tracked if board.practice_uses_left_hand() else _right_tracked)
+		return ZenoEnums.MissingControllers.NONE
 	var hand_mode := active_mechanic.hand_mode
-	var need_left := hand_mode != ZenoEnums.HandMode.RIGHT_ONLY \
-		and active_mechanic.get_practice_hand_position(ZenoEnums.Hand.LEFT, 0.0).is_finite()
-	var need_right := hand_mode != ZenoEnums.HandMode.LEFT_ONLY \
-		and active_mechanic.get_practice_hand_position(ZenoEnums.Hand.RIGHT, 0.0).is_finite()
-	return (need_left and not _left_tracked) or (need_right and not _right_tracked)
+	var need_left := hand_mode != ZenoEnums.HandMode.RIGHT_ONLY and GameFlow.profile.left_enabled
+	var need_right := hand_mode != ZenoEnums.HandMode.LEFT_ONLY and GameFlow.profile.right_enabled
+	if active_mechanic.practice_mode:
+		var board := active_mechanic as BoardSmashMechanic
+		if board != null:
+			need_left = board.practice_uses_left_hand()
+			need_right = not need_left
+		else:
+			need_left = need_left and active_mechanic.get_practice_hand_position(ZenoEnums.Hand.LEFT, 0.0).is_finite()
+			need_right = need_right and active_mechanic.get_practice_hand_position(ZenoEnums.Hand.RIGHT, 0.0).is_finite()
+	var left_mask := ZenoEnums.MissingControllers.LEFT if need_left and not _left_tracked else 0
+	var right_mask := ZenoEnums.MissingControllers.RIGHT if need_right and not _right_tracked else 0
+	return left_mask | right_mask
+
+func _update_controller_recovery(dt: float) -> bool:
+	var state := GameFlow.current_state
+	if state == ZenoEnums.AppState.PAUSED:
+		var paused_mask := _missing_required_controller_mask()
+		if paused_mask != ZenoEnums.MissingControllers.NONE and GameFlow.missing_controllers == ZenoEnums.MissingControllers.NONE:
+			active_mechanic.on_tracking_interrupted()
+		GameFlow.update_missing_controllers(paused_mask)
+		_input_lost_timer_s = 0.0
+		return true
+	if state != ZenoEnums.AppState.ROUND_PLAY and state != ZenoEnums.AppState.EXERCISE_PRACTICE:
+		GameFlow.update_missing_controllers(ZenoEnums.MissingControllers.NONE)
+		_input_lost_timer_s = 0.0
+		return true
+
+	var mask := _missing_required_controller_mask()
+	var had_loss := GameFlow.missing_controllers != ZenoEnums.MissingControllers.NONE
+	GameFlow.update_missing_controllers(mask)
+	if mask == ZenoEnums.MissingControllers.NONE:
+		_input_lost_timer_s = 0.0
+		if had_loss:
+			_reset_motion_after_interruption()
+		return not had_loss
+
+	if not had_loss:
+		active_mechanic.on_tracking_interrupted()
+		active_mechanic.stop_sustained_audio()
+		_reset_motion_after_interruption()
+	if state == ZenoEnums.AppState.ROUND_PLAY and _pause_if_hands_in_lap(dt):
+		return false
+	_input_lost_timer_s += dt
+	if _input_lost_timer_s >= INPUT_LOST_PAUSE_S:
+		GameFlow.pause_session(ZenoEnums.PauseReason.INPUT_LOST, ZenoI18n.get_tracking_recovery_message(mask))
+	return false
+
+func _sync_arena_for_recovery(tracking_ready: bool) -> void:
+	if arena_root == null:
+		return
+	var active := _is_in_active_round()
+	var tracking_pause := GameFlow.current_pause_reason == ZenoEnums.PauseReason.INPUT_LOST and not active
+	arena_root.visible = active or GameFlow.is_tracking_recovery_preview()
+	arena_root.process_mode = Node.PROCESS_MODE_DISABLED if not tracking_ready or tracking_pause else Node.PROCESS_MODE_INHERIT
+
+func _reset_motion_after_interruption() -> void:
+	_practice_has_previous_pose = false
+	_prev_left_local_spec = _curr_left_local_spec
+	_prev_right_local_spec = _curr_right_local_spec
+	_prev_left_tip_spec = _curr_left_tip_spec
+	_prev_right_tip_spec = _curr_right_tip_spec
+	_left_speeds.fill(0.0)
+	_right_speeds.fill(0.0)
+	_left_tip_speeds.fill(0.0)
+	_right_tip_speeds.fill(0.0)
+	_reset_head_yaw_speeds()
 
 func _evaluate_safety_monitors(dt: float) -> void:
 	var in_practice := GameFlow.current_state == ZenoEnums.AppState.EXERCISE_PRACTICE
 	var uses_hands := (active_mechanic == null) or active_mechanic.requires_hands()
 	if uses_hands:
-		if not in_practice and auto_pause_monitor.evaluate(
-			_curr_left_local_spec, _curr_right_local_spec,
-			GameFlow.profile.lap_point_from_chest_m, dt,
-			_left_tracked, _right_tracked, -0.15
-		):
-			auto_pause_monitor.reset()
-			GameFlow.pause_session(
-				ZenoEnums.PauseReason.AUTO_PAUSE_LAP,
-				ZenoI18n.get_pause_message(ZenoEnums.PauseReason.AUTO_PAUSE_LAP)
-			)
+		if not in_practice and _pause_if_hands_in_lap(dt):
 			return
 
-		if Platform.is_xr_active:
-			var h_mode := int(GameFlow.settings.get("hand_mode", ZenoEnums.HandMode.BOTH_HANDS))
-			var need_l := (h_mode != ZenoEnums.HandMode.RIGHT_ONLY) and GameFlow.profile.left_enabled
-			var need_r := (h_mode != ZenoEnums.HandMode.LEFT_ONLY) and GameFlow.profile.right_enabled
-			var input_lost := _practice_controller_missing() if in_practice else (need_l and not _left_tracked) or (need_r and not _right_tracked)
-			if input_lost:
-				_input_lost_timer_s += dt
-				if _input_lost_timer_s >= 2.5:
-					_input_lost_timer_s = 0.0
-					GameFlow.pause_session(
-						ZenoEnums.PauseReason.INPUT_LOST,
-						ZenoI18n.get_pause_message(ZenoEnums.PauseReason.INPUT_LOST)
-					)
-					return
-			else:
-				_input_lost_timer_s = 0.0
 	else:
 		auto_pause_monitor.reset()
-		_input_lost_timer_s = 0.0
 
 	var head_local := GameFlow.body_frame.from_godot_world(xr_camera.global_position)
 	if lean_monitor.evaluate(head_local.x, GameFlow.seat_anchor_local_spec.x, dt):
@@ -633,6 +664,15 @@ func _evaluate_safety_monitors(dt: float) -> void:
 			ZenoEnums.PauseReason.REST_REMINDER,
 			ZenoI18n.get_pause_message(ZenoEnums.PauseReason.REST_REMINDER)
 		)
+
+func _pause_if_hands_in_lap(dt: float) -> bool:
+	if not auto_pause_monitor.evaluate(
+		_curr_left_local_spec, _curr_right_local_spec, GameFlow.profile.lap_point_from_chest_m,
+		dt, _left_tracked, _right_tracked, -0.15
+	):
+		return false
+	auto_pause_monitor.reset()
+	return GameFlow.pause_session(ZenoEnums.PauseReason.AUTO_PAUSE_LAP)
 
 func _on_target_hit_feedback(_hand: int, _points: int, streak: int, _is_solid: bool) -> void:
 	var ex := GameFlow.practice_exercise_id if GameFlow.current_state == ZenoEnums.AppState.EXERCISE_PRACTICE else GameFlow.get_current_exercise_id()
@@ -748,7 +788,7 @@ func _on_flow_state_changed(prev: int, next_state: int) -> void:
 				arena_root.add_child(_exercise_practice_guide)
 				_exercise_practice_guide.setup(active_mechanic)
 		elif active_mechanic is BoardSmashMechanic:
-			(active_mechanic as BoardSmashMechanic).reset_practice_arming()
+			active_mechanic.on_tracking_interrupted()
 	elif was_in_practice and active_mechanic != null:
 		active_mechanic.stop_sustained_audio()
 		if next_state != ZenoEnums.AppState.PAUSED:
@@ -762,6 +802,7 @@ func _on_flow_state_changed(prev: int, next_state: int) -> void:
 		active_mechanic.stop_sustained_audio()
 		reach_diag.end_round(GameFlow.profile)
 	if (prev == ZenoEnums.AppState.PAUSED) and (next_state == ZenoEnums.AppState.ROUND_PLAY or next_state == ZenoEnums.AppState.ROUND_INTRO):
+		_reset_motion_after_interruption()
 		if active_mechanic != null:
 			var latest_off := GameFlow.get_target_distance_offset_m()
 			if absf(latest_off - _active_mech_dist_offset_m) > 0.001:
@@ -846,6 +887,7 @@ func _handle_ui_primary_action(hand: int) -> void:
 		GameFlow.request_resume_with_countdown()
 
 func _on_app_focus_lost() -> void:
+	Platform.stop_zeno_voice()
 	if _is_in_active_round():
 		GameFlow.pause_session(
 			ZenoEnums.PauseReason.SYSTEM_MENU,

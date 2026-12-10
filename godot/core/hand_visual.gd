@@ -30,6 +30,9 @@ const RIGHT_MARKER_COLOR := Color(0.95, 0.68, 0.28)
 ## Palm-frame offset: back of the hand is +Y, fingers -Z (palm centre at origin).
 const MARKER_OFFSET := Vector3(0.0, 0.021, 0.012)
 const MARKER_RADIUS_M: float = 0.017
+const GHOST_TRAIL_DOTS: int = 5
+const GHOST_TRAIL_INTERVAL_S: float = 0.052
+const GHOST_TRAIL_SPACING_M: float = 0.024
 
 # [thumb, index, middle, ring, pinky]: [bone name, max curl deg]
 const THUMB_FOLD_PALM_MIX: float = 0.55
@@ -49,6 +52,9 @@ var _finger_bones: Array = [] # per finger: Array of {idx, rest, axis, max_rad}
 var _curls := PackedFloat32Array([0.22, 0.22, 0.22, 0.22, 0.22])
 var _target_curls := PackedFloat32Array([0.22, 0.22, 0.22, 0.22, 0.22])
 var side_marker: Node3D = null
+var _ghost_trail_dots: Array[MeshInstance3D] = []
+var _ghost_trail_positions: Array[Vector3] = []
+var _ghost_trail_elapsed_s: float = 0.0
 
 static func get_hand_color(left_hand: bool) -> Color:
 	return LEFT_MARKER_COLOR if left_hand else RIGHT_MARKER_COLOR
@@ -81,7 +87,7 @@ func setup(left_hand: bool, ghost: bool = false) -> void:
 	model_loaded = true
 	_apply_curls()
 
-func setup_ghost(left_hand: bool, curls: PackedFloat32Array) -> void:
+func setup_ghost(left_hand: bool, curls: PackedFloat32Array, with_trail: bool = true) -> void:
 	setup(left_hand, true)
 	var material := StandardMaterial3D.new()
 	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -93,6 +99,57 @@ func setup_ghost(left_hand: bool, curls: PackedFloat32Array) -> void:
 		mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	set_target_curls(curls)
 	step_curls(1.0)
+	if with_trail:
+		_create_ghost_trail()
+
+func _create_ghost_trail() -> void:
+	var sphere := SphereMesh.new()
+	sphere.radius = 0.010
+	sphere.height = 0.020
+	sphere.radial_segments = 10
+	sphere.rings = 4
+	var trail := Node3D.new()
+	trail.name = "GhostMotionTrail"
+	trail.top_level = true
+	add_child(trail)
+	for i in range(GHOST_TRAIL_DOTS):
+		var fade := float(i) / float(GHOST_TRAIL_DOTS - 1)
+		var material := StandardMaterial3D.new()
+		material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		material.albedo_color = Color(get_hand_color(is_left), lerpf(0.91, 0.28, fade))
+		var dot := MeshInstance3D.new()
+		dot.mesh = sphere
+		dot.material_override = material
+		dot.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		dot.scale = Vector3.ONE * lerpf(1.0, 0.48, fade)
+		dot.hide()
+		trail.add_child(dot)
+		_ghost_trail_dots.append(dot)
+
+func update_ghost_trail(dt: float) -> void:
+	if _ghost_trail_dots.is_empty():
+		return
+	var palm := global_position if is_inside_tree() else position
+	_ghost_trail_elapsed_s += dt
+	# Discard stale samples if the demo jumps after a hitch or a recenter.
+	if _ghost_trail_elapsed_s >= GHOST_TRAIL_INTERVAL_S * float(GHOST_TRAIL_DOTS):
+		_ghost_trail_positions.clear()
+	if _ghost_trail_positions.is_empty() or _ghost_trail_elapsed_s >= GHOST_TRAIL_INTERVAL_S:
+		_ghost_trail_positions.push_front(palm)
+		if _ghost_trail_positions.size() > GHOST_TRAIL_DOTS:
+			_ghost_trail_positions.pop_back()
+		_ghost_trail_elapsed_s = 0.0
+	var last_visible_pos := palm
+	for i in range(_ghost_trail_dots.size()):
+		var dot := _ghost_trail_dots[i]
+		dot.hide()
+		if i < _ghost_trail_positions.size():
+			var sample := _ghost_trail_positions[i]
+			if sample.distance_to(last_visible_pos) >= GHOST_TRAIL_SPACING_M:
+				dot.position = sample
+				dot.show()
+				last_visible_pos = sample
 
 func _bone_pos(bone_name: String) -> Vector3:
 	var idx := _skeleton.find_bone(bone_name)

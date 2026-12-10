@@ -18,7 +18,7 @@ Run headless without OpenXR hardware before committing any change to `godot/`:
 godot --headless --xr-mode off --path /home/ramirez/XR-FP/godot -s res://tests/run_acceptance_tests.gd
 ```
 
-Expected exit code: **`0`**, summary **`TOTAL PASSED: 247 | TOTAL FAILED: 0`**, with zero GDScript compile errors and zero leaked `ObjectDB` instances.
+Expected exit code: **`0`**, summary **`TOTAL PASSED: 255 | TOTAL FAILED: 0`**, with zero GDScript compile errors and zero leaked `ObjectDB` instances.
 
 To verify `main.tscn` and all autoload singletons boot cleanly in Desktop Simulator mode:
 
@@ -28,7 +28,7 @@ godot --headless --xr-mode off --path /home/ramirez/XR-FP/godot --quit-after 2
 
 ---
 
-## 2. Acceptance Suite Breakdown (`247` Assertions across `28` Test Groups)
+## 2. Acceptance Suite Breakdown (`255` Assertions across `31` Test Groups)
 
 | Test Function (`ZenoAcceptanceSuite`) | Test ID(s) | Assertions | What It Verifies |
 | :--- | :--- | :---: | :--- |
@@ -60,4 +60,8 @@ godot --headless --xr-mode off --path /home/ramirez/XR-FP/godot --quit-after 2
 | `test_endless_mode_and_zero_scoring` | `MODE-SELECT`, `ENDLESS-RUN`, `ENDLESS-NO-SCORE`, `ENDLESS-TWO-SET`, `ENDLESS-PERSIST`, `ENDLESS-QUICK-BREAK` | 6 | Pre-game `MODE_SELECT` opens before `Quick Break` and single exercises and returns cleanly on Back; single-exercise Endless runs past `300 s` without winding down or terminating until paused; Endless mechanics record `0` score/hits/streaks, omit `+pts` cues, never terminate at rep goals, and cycle two-set `Set 1 -> Set 2 -> Set 1` continuously; finishing an Endless session writes `0` score/Personal Best/session records; Endless Quick Break streams past Round 5 into Round 8+ with safe non-consecutive `Level B` transitions. |
 | `test_board_smash_practice` | `BOARD-PRACTICE` | 5 | First-run entry, skip and retry, animated ghost and active hand, rejection of slow or simulated hits, valid unscored punch, saved completion, and replay from preview. |
 | `test_exercise_practices` | `EXERCISE-PRACTICE`, `PRACTICE-LEGACY`, `PRACTICE-QUICK-BREAK` | 12 | Preview and first-round entry for the other ten exercises, valid guided movements in every hand mode with isolated scoring, backwards-compatible Board Smash completion, and per-exercise persistence and skip behavior in a Quick Break playlist. |
-| **Total** | | **247** | **All passing (`TOTAL FAILED: 0`)** |
+| `test_practice_visual_feedback` | `PRACTICE-TRAIL`, `PRACTICE-WRIST-ARROW`, `PRACTICE-WRIST-CUES` | 3 | Practice-only ghost trail and fade at rest, contrasting mirrored wrist arrows, and hand-specific correction and recovery. |
+| `test_zeno_voice_clips` | `ZENO-VOICE-ASSETS` | 1 | Each exercise instruction and reaction loads as a short, credited, nonlooping OGG clip. |
+| `test_board_smash_practice` and `test_ex03_sky_reach` additions | `BOARD-HINTS`, `SKY-HOLD-FEEDBACK` | 2 | Hand-specific correction and wobble, hold ring fill and retry cue, and preserved lantern on interruption. |
+| `test_tracking_recovery` | `TRACKING-RECOVERY` | 2 | The pause names the missing controller, gates resume, and cancels a recovery countdown on renewed loss while preserving the timer. |
+| **Total** | | **255** | **All passing (`TOTAL FAILED: 0`)** |

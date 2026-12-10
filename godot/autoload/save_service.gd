@@ -117,6 +117,7 @@ func load_settings() -> Dictionary:
 		"haptics_enabled": true,
 		"haptic_intensity": 1.0,
 		"audio_volume": 0.8,
+		"zeno_voice_enabled": true,
 		"rest_reminder_minutes": 8.0,
 		"hud_distance_m": 1.65,
 		"hud_scale": 1.0,

@@ -331,6 +331,10 @@ func _play_sfx(sfx_type: String, streak: int = 0, from_position_s: float = 0.0) 
 func stop_sustained_audio() -> void:
 	pass
 
+## Clear transient motion state after a controller disappears. Keep the live target and round progress.
+func on_tracking_interrupted() -> void:
+	pass
+
 func _stop_sfx(sfx_type: String, fade_s: float = 0.12) -> void:
 	var plat := _plat()
 	if plat != null and plat.has_method("stop_sfx"):

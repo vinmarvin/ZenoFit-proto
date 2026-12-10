@@ -84,6 +84,9 @@ Designed to complete in **about 20 seconds** (still 3 steps; steps 2 and 3 have 
    - Manual pause: press **any face button `A / B / X / Y`** (or the menu button) on either controller during `ROUND_INTRO/PLAY/OUTRO` (`Main._on_xr_button_pressed`) -> `PauseReason.MANUAL`; the round HUD pause button reads `"Pause: A/B"` / `"Jeda: A/B"`. While paused, `A/X`, a trigger press anywhere (except on `INPUT_LOST`) and `B/Y` resume after the countdown (B/Y never drops a paused workout to the menu). `Platform.app_focus_lost` (OpenXR `session_visible` / `session_loss_pending`) and Android `NOTIFICATION_APPLICATION_PAUSED` pause an active round with `PauseReason.SYSTEM_MENU`. Resting both hands in the lap for `2 s` (`AutoPauseMonitor`) is the second, hands-free pause. (The former hand-tracking time-out "T" gesture, `ZenoPauseGesture`, was removed together with hand tracking.)
 4. **`RestReminderMonitor` (`7.0–10.0 min`, default `8.0 min`):**
    - Triggers a restorative break prompt (`PauseReason.REST_REMINDER`, `"Time for a quick breather — relax your shoulders and neck."`). (Real-world Passthrough toggling in `GameFlow.pause_session()` is currently bound specifically to `AUTO_PAUSE_LAP`.)
+5. **Controller Tracking Recovery:**
+   - Missing required controller input freezes the workout timer and target interaction immediately. Sustained loss pauses the activity after `2.5 s` and identifies the left controller, right controller, or both.
+   - Resume unlocks when the required controllers are tracked. The three-second countdown shows the existing frozen arena and leaves the round's score and time intact. Another loss cancels the countdown. On return, transient motion samples are discarded so reacquisition does not count as a strike.
 
 ---
 

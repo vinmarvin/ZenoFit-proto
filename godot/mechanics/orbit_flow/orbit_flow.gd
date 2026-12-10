@@ -119,6 +119,10 @@ func get_practice_hand_position(hand: int, phase: float) -> Vector3:
 	var angle := TAU * phase * (_dir_sign_left() if is_left else _dir_sign_right())
 	return sample_ring_point_spec(_center_l_spec if is_left else _center_r_spec, preset.orbit_radius_m, angle + (0.0 if is_left else PI))
 
+func on_tracking_interrupted() -> void:
+	_has_prev_l = false
+	_has_prev_r = false
+
 func _on_start() -> void:
 	_outward_sweep = true
 	_dir_timer_s = 0.0

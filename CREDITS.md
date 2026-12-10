@@ -50,6 +50,7 @@ Built procedurally in **Blender** by **Team ZenoFit** (`asset/Objects/*_build.py
 ### Background Music (Shipped in Godot)
 
 - **Menu, Workout, and Results Themes** (`asset/Audio/MainMenu_BGM.ogg`, `Workout_Play.ogg`, `Workout_Complete.ogg` → `godot/assets/audio/`, imported `loop=true`) — *(Source/composer attribution pending; matches `godot/core/credits.gd`.)*
+- **Zeno's synthetic voice** (`godot/assets/audio/zeno/*.ogg`) — Original ZenoFit dialogue generated locally with the `af_heart` voice of [hexgrad's Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) (Apache 2.0 model) using [kokoro-onnx](https://github.com/thewh1teagle/kokoro-onnx). Only the rendered clips ship in the game.
 
 ### Synthesized Sound Effects (Team ZenoFit)
 

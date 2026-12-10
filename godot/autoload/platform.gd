@@ -20,6 +20,12 @@ var audio_volume: float = 0.8:
 	set(value):
 		audio_volume = clampf(value, 0.0, 1.0)
 		_refresh_music_volume()
+		_refresh_zeno_voice_volume()
+var zeno_voice_enabled: bool = true:
+	set(value):
+		zeno_voice_enabled = value
+		if not value:
+			stop_zeno_voice()
 var last_haptic_event: Dictionary = {}
 var last_audio_event: Dictionary = {}
 var last_music_event: Dictionary = {}
@@ -53,11 +59,42 @@ var _sfx_tweens: Dictionary = {}
 var _sfx_rng := RandomNumberGenerator.new()
 var _music_players: Dictionary = {}
 var _music_tweens: Dictionary = {}
+var _zeno_voice_player: AudioStreamPlayer
 var _ctrl_trigger_state: Dictionary = {ZenoEnums.Hand.LEFT: false, ZenoEnums.Hand.RIGHT: false}
 
 func _ready() -> void:
 	_init_sfx()
 	_init_music_players()
+	_zeno_voice_player = AudioStreamPlayer.new()
+	_zeno_voice_player.name = "ZenoVoice"
+	add_child(_zeno_voice_player)
+
+func play_zeno_voice(clip: String) -> bool:
+	if not zeno_voice_enabled or audio_volume <= 0.01 or _zeno_voice_player == null or _zeno_voice_player.playing:
+		return false
+	var path := "res://assets/audio/zeno/%s.ogg" % clip
+	if not ResourceLoader.exists(path):
+		return false
+	var stream := load(path) as AudioStreamOggVorbis
+	if stream == null:
+		return false
+	_zeno_voice_player.stream = stream
+	_refresh_zeno_voice_volume()
+	_zeno_voice_player.play()
+	return true
+
+func stop_zeno_voice() -> void:
+	if _zeno_voice_player != null:
+		_zeno_voice_player.stop()
+		_zeno_voice_player.stream = null
+
+func _refresh_zeno_voice_volume() -> void:
+	if _zeno_voice_player == null:
+		return
+	if audio_volume <= 0.01:
+		stop_zeno_voice()
+	else:
+		_zeno_voice_player.volume_db = linear_to_db(audio_volume)
 
 func initialize_platform() -> bool:
 	xr_interface = XRServer.find_interface("OpenXR")
@@ -125,6 +162,12 @@ func play_haptic_solid_strike(hand: int) -> void:
 
 func play_haptic_light_strike(hand: int) -> void:
 	play_haptic(hand, 0.28, 0.035)
+
+func play_haptic_lantern_release(hand: int) -> void:
+	play_haptic(hand, 0.42, 0.11)
+
+func play_haptic_golden_lantern_release(hand: int) -> void:
+	play_haptic(hand, 0.60, 0.11)
 
 func _update_hysteresis(state_map: Dictionary, hand: int, turn_on: bool, turn_off: bool) -> bool:
 	var cur := bool(state_map.get(hand, false))
@@ -574,6 +617,8 @@ func _refresh_music_volume() -> void:
 ## Release active OGG playbacks before shutdown so AudioServer leaves no leaked streams.
 func _exit_tree() -> void:
 	var had_music := current_music_track != ""
+	var had_voice := _zeno_voice_player != null and _zeno_voice_player.playing
+	stop_zeno_voice()
 	for track_key in _music_players.keys():
 		_kill_music_tween(track_key)
 		var player := _music_players[track_key] as AudioStreamPlayer
@@ -588,7 +633,7 @@ func _exit_tree() -> void:
 			sfx_player.stream = null
 	# AudioServer frees stopped playbacks on its mix thread; give it one mix period
 	# before engine shutdown tears the server down, otherwise the OGG playback leaks.
-	if had_music:
+	if had_music or had_voice:
 		OS.delay_msec(MUSIC_SHUTDOWN_DRAIN_MS)
 
 func simulate_recenter() -> void:

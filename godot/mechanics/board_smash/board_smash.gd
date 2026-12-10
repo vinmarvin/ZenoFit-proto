@@ -201,8 +201,9 @@ func start_practice() -> void:
 func practice_uses_left_hand() -> bool:
 	return _active_hand == ZenoEnums.Hand.LEFT
 
-func reset_practice_arming() -> void:
-	_hand_armed[_active_hand] = false
+func on_tracking_interrupted() -> void:
+	_hand_armed[ZenoEnums.Hand.LEFT] = false
+	_hand_armed[ZenoEnums.Hand.RIGHT] = false
 
 func update_practice_guide(dt: float) -> void:
 	if _practice_guide == null or practice_completed:
@@ -221,6 +222,7 @@ func update_practice_guide(dt: float) -> void:
 	var yaw := Basis(Vector3.UP, body_frame.get_godot_yaw_rad())
 	_practice_guide.place_from_controller(body_frame.to_godot_world(pose), yaw)
 	_practice_guide.scale = Vector3.ONE * PRACTICE_GUIDE_SCALE
+	_practice_guide.update_ghost_trail(dt)
 
 func _get_hit_radius() -> float:
 	return get_effective_hit_radius(maxf(0.16, preset.target_radius_m + 0.06))
@@ -295,18 +297,18 @@ func update_mechanic(
 			pass
 		elif not bool(_hand_armed.get(used_hand, false)):
 			# Hand was already resting at / inside the board: it must pull back and punch again.
-			_show_soft_hint(ZenoI18n.pick("Pull your fist back, then punch!", "Tarik kepalan dulu, lalu pukul!"))
+			_show_soft_hint(ZenoI18n.pick("Pull back your %s fist, then punch.", "Tarik kepalan %s, lalu pukul.") % _target_hand_label())
 		elif not MechanicsMath.board_smash_is_valid_strike(strike_pos, eff_speed, _pattern, 0.16, get_min_punch_speed_mps()):
 			# Too slow (or an uppercut that is not rising): the board only wobbles; pull back and retry.
 			_hand_armed[used_hand] = false
 			_nudge_board()
 			_show_soft_hint(ZenoI18n.pick(
-				"Drive upward through the high board",
-				"Dorong ke atas menembus papan tinggi"
-			) if _pattern == PATTERN_UPPERCUT else ZenoI18n.pick(
-				"Too soft! Pull back and punch through it",
-				"Terlalu pelan! Tarik lalu pukul tembus"
-			))
+				"Drive your %s fist upward through the board.",
+				"Dorong kepalan %s ke atas menembus papan."
+			) % _target_hand_label() if _pattern == PATTERN_UPPERCUT else ZenoI18n.pick(
+				"Slow push. Pull back, then punch with your %s hand.",
+				"Dorongannya pelan. Tarik tangan %s, lalu pukul."
+			) % _target_hand_label())
 		else:
 			var solid_speed := get_solid_punch_speed_mps()
 			var is_solid := MechanicsMath.board_smash_is_solid_hit(eff_speed, solid_speed) or (
@@ -315,6 +317,18 @@ func update_mechanic(
 			)
 			_strike_board(used_hand, is_solid)
 			return
+	elif hand_mode == ZenoEnums.HandMode.BOTH_HANDS and _soft_hint_s <= 0.0:
+		var wrong_left := _active_hand == ZenoEnums.Hand.RIGHT
+		var wrong_hand := ZenoEnums.Hand.LEFT if wrong_left else ZenoEnums.Hand.RIGHT
+		var tip := l_curr_tip if wrong_left else r_curr_tip
+		var speed := maxf(left_speed_mps, l_tip_spd) if wrong_left else maxf(right_speed_mps, r_tip_spd)
+		if speed >= get_min_punch_speed_mps() and _knuckles_reached_board(tip) and ZenoGeometry.check_valid_strike_hit(
+			wrong_hand, profile.left_enabled if wrong_left else profile.right_enabled,
+			hand_mode, ZenoEnums.TargetHand.EITHER, _hit_pos_spec, hit_radius,
+			prev_left_local_spec if wrong_left else prev_right_local_spec, l_prev_tip if wrong_left else r_prev_tip,
+			curr_left_local_spec if wrong_left else curr_right_local_spec, tip, ZenoGeometry.HAND_STRIKE_RADIUS_M
+		):
+			_show_soft_hint(ZenoI18n.pick("Use your %s hand for this board.", "Gunakan tangan %s untuk papan ini.") % _target_hand_label())
 
 	_update_hand_arming(l_curr_tip, r_curr_tip, hit_radius)
 
@@ -538,6 +552,9 @@ func _constrain_spot(p: Vector3, side_sign: float) -> Vector3:
 func _get_practice_instruction() -> String:
 	return ZenoI18n.pick("Follow the left fist: pull back, then punch.", "Ikuti kepalan kiri: tarik, lalu pukul.") if practice_uses_left_hand() else \
 		ZenoI18n.pick("Follow the right fist: pull back, then punch.", "Ikuti kepalan kanan: tarik, lalu pukul.")
+
+func _target_hand_label() -> String:
+	return ZenoI18n.pick("left", "kiri") if _active_hand == ZenoEnums.Hand.LEFT else ZenoI18n.pick("right", "kanan")
 
 func _strike_board(hand: int, is_solid: bool) -> void:
 	if practice_mode:

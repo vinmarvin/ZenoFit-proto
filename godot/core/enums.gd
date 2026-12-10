@@ -26,6 +26,8 @@ enum WorkoutMode {
 	ENDLESS = 1
 }
 
+enum MissingControllers { NONE = 0, LEFT = 1, RIGHT = 2, BOTH = 3 }
+
 enum ExerciseId {
 	BOARD_SMASH = 1,
 	WIDE_SPLIT = 2,

@@ -8,6 +8,7 @@ extends Node3D
 const MASCOT_GLB_PATH: String = "res://assets/Zeno_WithTexture.glb"
 const POKE_RADIUS_M: float = 0.22
 const MAX_FOV_HALF_ANGLE_DEG: float = 23.0
+const VOICE_REACTION_COOLDOWN_S: float = 7.0
 
 var base_spec_pos: Vector3 = Vector3(0.72, -0.06, 1.73)
 var loaded_model_path: String = ""
@@ -34,6 +35,8 @@ var _ring_2: Node3D
 var _ring_3: Node3D
 var _anim_time: float = 0.0
 var _poke_cooldown_s: float = 0.0
+var _voice_reaction_cooldown_s: float = 0.0
+var _next_cheer: String = "yay"
 var _anchor_initialized: bool = false
 var _smoothed_spec_pos: Vector3 = Vector3(0.72, -0.06, 1.73)
 var _smoothed_scale: float = 0.140
@@ -143,6 +146,7 @@ func update_coach(
 ) -> void:
 	_anim_time += dt
 	_poke_cooldown_s = maxf(0.0, _poke_cooldown_s - dt)
+	_voice_reaction_cooldown_s = maxf(0.0, _voice_reaction_cooldown_s - dt)
 	poke_reaction_timer_s = maxf(0.0, poke_reaction_timer_s - dt)
 	cheer_reaction_timer_s = maxf(0.0, cheer_reaction_timer_s - dt)
 	bubble_timer_s = maxf(0.0, bubble_timer_s - dt)
@@ -212,12 +216,16 @@ func trigger_poke_reaction(hand: int) -> void:
 	if is_inside_tree() and get_tree().root.has_node("EventBus"):
 		get_tree().root.get_node("EventBus").mascot_poked.emit(hand)
 	_show_brief_bubble(ZenoI18n.pick("High five!", "Tos!"), 1.8)
+	_play_voice_reaction("high_five")
 
 func set_demo_exercise(exercise_id: int) -> void:
 	is_idle_menu = false
 	active_demo_exercise = exercise_id
 
-func _on_state_changed(_prev: int, next_state: int) -> void:
+func _on_state_changed(prev: int, next_state: int) -> void:
+	var platform := _get_voice_platform()
+	if platform != null and prev != next_state:
+		platform.stop_zeno_voice()
 	is_idle_menu = (
 		next_state != ZenoEnums.AppState.EXERCISE_PREVIEW
 		and next_state != ZenoEnums.AppState.EXERCISE_PRACTICE
@@ -225,15 +233,23 @@ func _on_state_changed(_prev: int, next_state: int) -> void:
 		and next_state != ZenoEnums.AppState.ROUND_PLAY
 		and next_state != ZenoEnums.AppState.ROUND_OUTRO
 	)
-	if next_state == ZenoEnums.AppState.MAIN_MENU and _prev == ZenoEnums.AppState.BOOT:
+	if next_state == ZenoEnums.AppState.MAIN_MENU and prev == ZenoEnums.AppState.BOOT:
 		_show_brief_bubble(ZenoI18n.pick("Welcome! Ready to move?", "Halo! Siap bergerak?"), 2.6)
+		_play_voice("welcome")
 	elif next_state == ZenoEnums.AppState.RESULTS:
 		cheer_reaction_timer_s = 1.4
 		_show_brief_bubble(ZenoI18n.pick("Nice work!", "Kerja bagus!"), 2.5)
+		_play_voice("finish")
 	elif next_state == ZenoEnums.AppState.ROUND_PLAY or next_state == ZenoEnums.AppState.EXERCISE_PRACTICE:
 		bubble_timer_s = 0.0
 		if _speech_label != null:
 			_speech_label.visible = false
+		if next_state == ZenoEnums.AppState.EXERCISE_PRACTICE and prev != ZenoEnums.AppState.PAUSED:
+			var flow := get_tree().root.get_node_or_null("GameFlow") as GameFlowController if is_inside_tree() else null
+			if flow != null:
+				var exercise_key = ZenoEnums.ExerciseId.find_key(flow.practice_exercise_id)
+				if exercise_key != null:
+					_play_voice(String(exercise_key).to_lower())
 
 func _on_mascot_demo_requested(exercise_id: int) -> void:
 	set_demo_exercise(exercise_id)
@@ -242,6 +258,21 @@ func _on_target_hit(_hand: int, _points: int, streak: int, _is_solid: bool) -> v
 	if streak > 0 and streak % 5 == 0:
 		cheer_reaction_timer_s = 0.9
 		_show_brief_bubble(ZenoI18n.pick("Streak x%d!", "Kombo x%d!") % streak, 1.5)
+		if _play_voice_reaction(_next_cheer):
+			_next_cheer = "yippee" if _next_cheer == "yay" else "yay"
+
+func _get_voice_platform() -> Node:
+	return get_tree().root.get_node_or_null("Platform") if is_inside_tree() else null
+
+func _play_voice(clip: String) -> bool:
+	var platform := _get_voice_platform()
+	return platform != null and platform.play_zeno_voice(clip)
+
+func _play_voice_reaction(clip: String) -> bool:
+	if _voice_reaction_cooldown_s > 0.0 or not _play_voice(clip):
+		return false
+	_voice_reaction_cooldown_s = VOICE_REACTION_COOLDOWN_S
+	return true
 
 func _animate_hq_expressions_and_rings(t: float, is_excited: bool) -> void:
 	if _eye_happy_l != null:
