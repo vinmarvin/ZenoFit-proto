@@ -85,6 +85,12 @@ func _uses_left() -> bool:
 func _uses_right() -> bool:
 	return hand_mode != ZenoEnums.HandMode.LEFT_ONLY
 
+func get_practice_hand_position(hand: int, _phase: float) -> Vector3:
+	return _anchor_l if hand == ZenoEnums.Hand.LEFT else _anchor_r
+
+func get_practice_hand_roll(hand: int, phase: float) -> float:
+	return _target_deg_for(hand) * practice_motion_progress(phase)
+
 func _on_start() -> void:
 	_target_sign = 1.0
 	_reset_rep_state()

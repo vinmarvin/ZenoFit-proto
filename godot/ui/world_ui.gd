@@ -219,17 +219,19 @@ func _rebuild_all_panels(cal_ctrl: CalibrationController = null) -> void:
 		or state == ZenoEnums.AppState.ROUND_PLAY
 		or state == ZenoEnums.AppState.ROUND_OUTRO
 	)
+	var compact_hud := in_round or state == ZenoEnums.AppState.EXERCISE_PRACTICE
 	if _round_quick_bar != null:
 		_round_quick_bar.visible = in_round
 
 	main_panel.visible = true
 	bottom_cue_panel.visible = in_round
 
-	if in_round:
+	if compact_hud:
 		main_panel.set_panel_dimensions(1.14, 0.16, Vector2i(1020, 144))
 		main_panel.position = Vector3(0.0, 0.45, 0.0)
 		bottom_cue_panel.position = Vector3(0.0, -0.45, 0.0)
-		_build_bottom_cue_bar()
+		if in_round:
+			_build_bottom_cue_bar()
 	elif state == ZenoEnums.AppState.PAUSED:
 		main_panel.set_panel_dimensions(0.96, 0.72, Vector2i(920, 690))
 		main_panel.position = Vector3(-0.08, 0.0, 0.0)
@@ -471,7 +473,13 @@ func _build_main_panel(state: int, cal_ctrl: CalibrationController) -> void:
 			var sp_r := Control.new()
 			sp_r.size_flags_vertical = Control.SIZE_EXPAND_FILL
 			right_col.add_child(sp_r)
-			right_col.add_child(_btn_primary(ZenoI18n.pick("Start Exercise  >", "Mulai Latihan  >"), func(): gf.open_mode_select_for_exercise(ex), 21, 56.0))
+			var actions := HBoxContainer.new()
+			actions.add_theme_constant_override("separation", 8)
+			actions.add_child(_btn_secondary(ZenoI18n.pick("Practice", "Tutorial"), gf.replay_exercise_practice, false, 18, 56.0))
+			var start_btn := _btn_primary(ZenoI18n.pick("Start Exercise  >", "Mulai Latihan  >"), func(): gf.open_mode_select_for_exercise(ex), 21, 56.0)
+			start_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			actions.add_child(start_btn)
+			right_col.add_child(actions)
 			cols.add_child(right_col)
 
 		ZenoEnums.AppState.MODE_SELECT:
@@ -589,6 +597,28 @@ func _build_main_panel(state: int, cal_ctrl: CalibrationController) -> void:
 			act_row.add_child(_btn_primary(ZenoI18n.pick("Confirm Step", "Konfirmasi"), func(): request_confirm_calibration_step.emit(), 20, 54.0))
 			box.add_child(act_row)
 
+		ZenoEnums.AppState.EXERCISE_PRACTICE:
+			var practice_row := HBoxContainer.new()
+			practice_row.add_theme_constant_override("separation", 12)
+			box.add_child(practice_row)
+			var practice_title := DojoPanel3D.make_label(
+				ZenoI18n.pick("%s Practice", "Tutorial %s") % ZenoEnums.get_exercise_title(gf.practice_exercise_id), 26, DojoPanel3D.COL_TEXT_MAIN
+			)
+			practice_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			practice_title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+			practice_row.add_child(practice_title)
+			var practice_pause := _btn_secondary(ZenoI18n.pick("Pause", "Jeda"), func(): gf.pause_session(ZenoEnums.PauseReason.MANUAL))
+			practice_pause.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			practice_row.add_child(practice_pause)
+			var leave_label := ZenoI18n.pick("Back", "Kembali") if gf.practice_from_preview else ZenoI18n.pick("Skip", "Lewati")
+			var practice_leave := _btn_secondary(leave_label, gf.leave_exercise_practice)
+			practice_leave.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			practice_row.add_child(practice_leave)
+			_live_sub_lbl = DojoPanel3D.make_label("", 23, DojoPanel3D.COL_ACCENT_TEAL)
+			_live_sub_lbl.size_flags_vertical = Control.SIZE_EXPAND_FILL
+			_live_sub_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+			box.add_child(_live_sub_lbl)
+
 		ZenoEnums.AppState.ROUND_INTRO, ZenoEnums.AppState.ROUND_PLAY, ZenoEnums.AppState.ROUND_OUTRO:
 			var ex := gf.get_current_exercise_id()
 			var top_row := HBoxContainer.new()
@@ -633,6 +663,17 @@ func _build_main_panel(state: int, cal_ctrl: CalibrationController) -> void:
 			box.add_child(_live_progress)
 
 		ZenoEnums.AppState.PAUSED:
+			if gf.state_before_pause == ZenoEnums.AppState.EXERCISE_PRACTICE:
+				box.add_child(DojoPanel3D.make_label(ZenoI18n.pick("Practice paused", "Tutorial dijeda"), 25, DojoPanel3D.COL_ACCENT_TEAL, HORIZONTAL_ALIGNMENT_CENTER))
+				_live_title_lbl = DojoPanel3D.make_label("", 36, DojoPanel3D.COL_TEXT_MAIN, HORIZONTAL_ALIGNMENT_CENTER)
+				box.add_child(_live_title_lbl)
+				box.add_child(DojoPanel3D.make_label(
+					ZenoI18n.get_pause_message(gf.current_pause_reason), 18, DojoPanel3D.COL_TEXT_MUTED, HORIZONTAL_ALIGNMENT_CENTER
+				))
+				box.add_child(_btn_primary(ZenoI18n.pick("Resume Practice", "Lanjutkan Tutorial"), gf.request_resume_with_countdown, 21, 60.0))
+				var cancel_label := ZenoI18n.pick("Back to Preview", "Kembali ke Pratinjau") if gf.practice_from_preview else ZenoI18n.pick("Main Menu", "Menu Utama")
+				box.add_child(_btn_secondary(cancel_label, gf.cancel_paused_exercise_practice))
+				return
 			var endless_paused := gf.is_endless_mode()
 			var badge_center := CenterContainer.new()
 			badge_center.add_child(DojoPanel3D.make_pill_badge(
@@ -1159,6 +1200,7 @@ func update_ui_display(
 		gf.current_state == ZenoEnums.AppState.ROUND_INTRO
 		or gf.current_state == ZenoEnums.AppState.ROUND_PLAY
 		or gf.current_state == ZenoEnums.AppState.ROUND_OUTRO
+		or gf.current_state == ZenoEnums.AppState.EXERCISE_PRACTICE
 	)
 
 	# Anchored strictly in stationary BodyFrame (completely immune to camera head turns)
@@ -1187,6 +1229,10 @@ func update_ui_display(
 		ZenoEnums.AppState.CALIBRATION:
 			if _live_title_lbl != null and calibration_ctrl != null:
 				_live_title_lbl.text = calibration_ctrl.get_step_instruction()
+
+		ZenoEnums.AppState.EXERCISE_PRACTICE:
+			if _live_sub_lbl != null and active_mechanic != null:
+				_live_sub_lbl.text = ZenoI18n.pick("Movement detected!", "Gerakan terdeteksi!") if active_mechanic.practice_completed else active_mechanic.status_hint
 
 		ZenoEnums.AppState.ROUND_INTRO:
 			var ex := gf.get_current_exercise_id()

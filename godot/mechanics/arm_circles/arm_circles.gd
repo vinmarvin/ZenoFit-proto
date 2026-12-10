@@ -222,6 +222,9 @@ func _get_checkpoint_pos(center_spec: Vector3, idx: int, is_left: bool) -> Vecto
 	# Ring plane (perpendicular to the arm): Set 1 (forward) goes top -> front -> bottom -> back.
 	var dir_sign := -1.0 if current_set == 1 else 1.0
 	var ang := (PI * 0.5) + dir_sign * float(idx) * (TAU / float(CHECKPOINTS_PER_CIRCLE))
+	return _sample_circle(center_spec, ang, is_left)
+
+func _sample_circle(center_spec: Vector3, ang: float, is_left: bool) -> Vector3:
 	return center_spec + (get_plane_u(is_left) * cos(ang) + Vector3.UP * sin(ang)) * _radius_m
 
 func _place_checkpoint_targets() -> void:
@@ -235,6 +238,11 @@ func _place_arm_target(is_left: bool) -> void:
 	orb.visible = not (_completed or _in_set_transition)
 	var c := _center_l_spec if is_left else _center_r_spec
 	_set_node_world_pos(orb, _get_checkpoint_pos(c, _ckpt_idx_l if is_left else _ckpt_idx_r, is_left))
+
+func get_practice_hand_position(hand: int, phase: float) -> Vector3:
+	var is_left := hand == ZenoEnums.Hand.LEFT
+	var center := _center_l_spec if is_left else _center_r_spec
+	return _sample_circle(center, PI * 0.5 + _set_dir_sign() * TAU * phase, is_left)
 
 func get_checkpoint_index(is_left: bool) -> int:
 	return _ckpt_idx_l if is_left else _ckpt_idx_r

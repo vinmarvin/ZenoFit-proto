@@ -53,10 +53,11 @@ var side_marker: Node3D = null
 static func get_hand_color(left_hand: bool) -> Color:
 	return LEFT_MARKER_COLOR if left_hand else RIGHT_MARKER_COLOR
 
-func setup(left_hand: bool) -> void:
+func setup(left_hand: bool, ghost: bool = false) -> void:
 	is_left = left_hand
 	name = "LeftHandModel" if left_hand else "RightHandModel"
-	_build_side_marker()
+	if not ghost:
+		_build_side_marker()
 	var scene_root := DojoEnvironmentLoader.load_glb_scene(HAND_GLB_PATH) as Node3D
 	if scene_root == null:
 		_build_fallback_sphere()
@@ -79,6 +80,19 @@ func setup(left_hand: bool) -> void:
 	_build_finger_bones()
 	model_loaded = true
 	_apply_curls()
+
+func setup_ghost(left_hand: bool, curls: PackedFloat32Array) -> void:
+	setup(left_hand, true)
+	var material := StandardMaterial3D.new()
+	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.albedo_color = Color(get_hand_color(left_hand), 0.52)
+	for child in find_children("*", "MeshInstance3D", true, false):
+		var mesh := child as MeshInstance3D
+		mesh.material_override = material
+		mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	set_target_curls(curls)
+	step_curls(1.0)
 
 func _bone_pos(bone_name: String) -> Vector3:
 	var idx := _skeleton.find_bone(bone_name)

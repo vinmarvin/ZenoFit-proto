@@ -43,6 +43,11 @@ var _anim_s: float = 0.0
 var _respawn_timer_s: float = 0.0
 var _spawn_count: int = 0
 
+func get_practice_hand_position(hand: int, phase: float) -> Vector3:
+	if hand != _active_hand:
+		return Vector3.INF
+	return _pickup_pos_spec.lerp(_release_pos_spec, practice_motion_progress(phase))
+
 func _on_start() -> void:
 	_spawn_count = 0
 	_respawn_timer_s = 0.0

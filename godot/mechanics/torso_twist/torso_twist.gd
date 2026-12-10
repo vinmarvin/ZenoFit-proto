@@ -23,6 +23,16 @@ var _lock_timer_s: float = 0.0
 var _spawn_idx: int = 0
 var _elapsed_s: float = 0.0
 
+func get_practice_hand_position(hand: int, phase: float) -> Vector3:
+	var turn := deg_to_rad(_target_yaw_deg) * practice_motion_progress(phase)
+	var side := -1.0 if hand == ZenoEnums.Hand.LEFT else 1.0
+	var lateral := side * 0.045 if hand_mode == ZenoEnums.HandMode.BOTH_HANDS else 0.0
+	return Vector3(0.21 * sin(turn) + lateral * cos(turn), 0.03, 0.21 * cos(turn) - lateral * sin(turn))
+
+func get_practice_gaze_target() -> Vector3:
+	var yaw := deg_to_rad(_target_yaw_deg)
+	return Vector3(1.4 * sin(yaw), 0.26, 1.4 * cos(yaw))
+
 func _on_start() -> void:
 	_spawn_idx = 0
 	_guard_ring = create_glow_ring(0.16, 0.012, GUARD_RING_COL, 0.45)
@@ -68,7 +78,8 @@ func update_mechanic(
 
 	if not bool(eval["hands_in_guard"]):
 		_lock_timer_s = maxf(0.0, _lock_timer_s - dt * 0.5)
-		status_hint = ZenoI18n.pick("Bring hands close to your chest", "Dekatkan kedua tangan ke depan dada")
+		status_hint = ZenoI18n.pick("Bring your hand close to your chest.", "Dekatkan tangan ke depan dada.") if practice_mode and hand_mode != ZenoEnums.HandMode.BOTH_HANDS else \
+			ZenoI18n.pick("Bring hands close to your chest", "Dekatkan kedua tangan ke depan dada")
 		return
 
 	if not bool(eval["head_synced"]):

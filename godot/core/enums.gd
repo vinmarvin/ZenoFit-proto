@@ -17,7 +17,8 @@ enum AppState {
 	TUTORIAL,
 	CREDITS,
 	EXIT_CONFIRM,
-	MODE_SELECT
+	MODE_SELECT,
+	EXERCISE_PRACTICE
 }
 
 enum WorkoutMode {

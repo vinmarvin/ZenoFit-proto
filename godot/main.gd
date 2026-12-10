@@ -31,6 +31,8 @@ var auto_pause_monitor: SafetyMonitors.AutoPauseMonitor
 var lean_monitor: SafetyMonitors.LeanMonitor
 var rest_monitor: SafetyMonitors.RestReminderMonitor
 var active_mechanic: MechanicBase = null
+var _practice_has_previous_pose: bool = false
+var _exercise_practice_guide: ExercisePracticeGuide
 
 const COL_LEFT_RAY := Color(0.45, 0.92, 0.80)
 const COL_RIGHT_RAY := Color(0.98, 0.80, 0.42)
@@ -221,6 +223,7 @@ func _is_in_active_round() -> bool:
 		GameFlow.current_state == ZenoEnums.AppState.ROUND_INTRO
 		or GameFlow.current_state == ZenoEnums.AppState.ROUND_PLAY
 		or GameFlow.current_state == ZenoEnums.AppState.ROUND_OUTRO
+		or GameFlow.current_state == ZenoEnums.AppState.EXERCISE_PRACTICE
 	)
 
 func _process(delta: float) -> void:
@@ -254,58 +257,12 @@ func _process(delta: float) -> void:
 	if GameFlow.current_state == ZenoEnums.AppState.ROUND_PLAY:
 		_evaluate_safety_monitors(delta)
 		if active_mechanic != null and GameFlow.current_state == ZenoEnums.AppState.ROUND_PLAY:
-			active_mechanic.left_grasping = _left_grasping
-			active_mechanic.right_grasping = _right_grasping
-			# Held props (swords, fans, rope grips) snap into each fist's grip.
-			active_mechanic.hand_grip_world = [
-				left_tip_visual.get_grip_world() if (left_tip_visual != null and (_left_tracked or not Platform.is_xr_active)) else null,
-				right_tip_visual.get_grip_world() if (right_tip_visual != null and (_right_tracked or not Platform.is_xr_active)) else null
-			]
-
-			var head_local := GameFlow.body_frame.from_godot_world(xr_camera.global_position)
-			var head_fwd_spec := GameFlow.body_frame.rotate_world_to_local_spec(
-				SpecSpace.to_spec(-xr_camera.global_transform.basis.z)
-			)
-			var head_yaw_deg := rad_to_deg(atan2(head_fwd_spec.x, head_fwd_spec.z))
-			var inst_head_speed_deg_s := 0.0
-			if _has_prev_head_yaw and delta > 0.0 and delta <= 0.25:
-				var dyaw := absf(wrapf(head_yaw_deg - _prev_head_yaw_deg, -180.0, 180.0))
-				inst_head_speed_deg_s = dyaw / maxf(0.001, delta)
-				_head_yaw_speeds.pop_front()
-				_head_yaw_speeds.append(inst_head_speed_deg_s)
-			_prev_head_yaw_deg = head_yaw_deg
-			_has_prev_head_yaw = true
-			var head_speed_deg_s := _get_smoothed_speed(_head_yaw_speeds)
-
-			var inv_dt := 1.0 / maxf(0.001, delta)
-			var inst_tip_l := _curr_left_tip_spec.distance_to(_prev_left_tip_spec) * inv_dt
-			var inst_tip_r := _curr_right_tip_spec.distance_to(_prev_right_tip_spec) * inv_dt
-			active_mechanic.set_strike_kinematics(
-				_prev_left_tip_spec,
-				_curr_left_tip_spec,
-				maxf(inst_tip_l, _get_smoothed_speed(_left_tip_speeds)),
-				_prev_right_tip_spec,
-				_curr_right_tip_spec,
-				maxf(inst_tip_r, _get_smoothed_speed(_right_tip_speeds))
-			)
-
-			active_mechanic.update_mechanic(
-				delta,
-				head_local,
-				head_fwd_spec,
-				head_speed_deg_s,
-				_prev_left_local_spec,
-				_curr_left_local_spec,
-				_get_smoothed_speed(_left_speeds),
-				_prev_right_local_spec,
-				_curr_right_local_spec,
-				_get_smoothed_speed(_right_speeds),
-				_left_roll_deg,
-				_right_roll_deg
-			)
+			_update_active_mechanic(delta, false)
 			reach_diag.update_round(delta, GameFlow.profile, active_mechanic, _curr_left_local_spec, _curr_right_local_spec, _left_tracked, _right_tracked)
 			_step_round_end(delta)
 			_update_hand_motion_trails(delta)
+	elif GameFlow.current_state == ZenoEnums.AppState.EXERCISE_PRACTICE:
+		_step_exercise_practice(delta)
 
 	mascot_coach.update_coach(
 		delta,
@@ -539,10 +496,98 @@ func _reset_head_yaw_speeds() -> void:
 	for i in range(_head_yaw_speeds.size()):
 		_head_yaw_speeds[i] = 0.0
 
+func _update_active_mechanic(delta: float, in_practice: bool) -> void:
+	active_mechanic.left_grasping = _left_grasping
+	active_mechanic.right_grasping = _right_grasping
+	# Held props (swords, fans, rope grips) snap into each fist's grip.
+	active_mechanic.hand_grip_world = [
+		left_tip_visual.get_grip_world() if (left_tip_visual != null and (_left_tracked or not Platform.is_xr_active)) else null,
+		right_tip_visual.get_grip_world() if (right_tip_visual != null and (_right_tracked or not Platform.is_xr_active)) else null
+	]
+
+	var head_local := GameFlow.body_frame.from_godot_world(xr_camera.global_position)
+	var head_fwd_spec := GameFlow.body_frame.rotate_world_to_local_spec(
+		SpecSpace.to_spec(-xr_camera.global_transform.basis.z)
+	)
+	var head_yaw_deg := rad_to_deg(atan2(head_fwd_spec.x, head_fwd_spec.z))
+	var inst_head_speed_deg_s := 0.0
+	if _has_prev_head_yaw and delta > 0.0 and delta <= 0.25:
+		var dyaw := absf(wrapf(head_yaw_deg - _prev_head_yaw_deg, -180.0, 180.0))
+		inst_head_speed_deg_s = dyaw / maxf(0.001, delta)
+		_head_yaw_speeds.pop_front()
+		_head_yaw_speeds.append(inst_head_speed_deg_s)
+	_prev_head_yaw_deg = head_yaw_deg
+	_has_prev_head_yaw = true
+	var head_speed_deg_s := _get_smoothed_speed(_head_yaw_speeds)
+
+	var inv_dt := 1.0 / maxf(0.001, delta)
+	var inst_tip_l := _curr_left_tip_spec.distance_to(_prev_left_tip_spec) * inv_dt
+	var inst_tip_r := _curr_right_tip_spec.distance_to(_prev_right_tip_spec) * inv_dt
+	active_mechanic.set_strike_kinematics(
+		_prev_left_tip_spec,
+		_curr_left_tip_spec,
+		inst_tip_l if in_practice else maxf(inst_tip_l, _get_smoothed_speed(_left_tip_speeds)),
+		_prev_right_tip_spec,
+		_curr_right_tip_spec,
+		inst_tip_r if in_practice else maxf(inst_tip_r, _get_smoothed_speed(_right_tip_speeds))
+	)
+
+	active_mechanic.update_mechanic(
+		delta,
+		head_local,
+		head_fwd_spec,
+		head_speed_deg_s,
+		_prev_left_local_spec,
+		_curr_left_local_spec,
+		_prev_left_local_spec.distance_to(_curr_left_local_spec) * inv_dt if in_practice else _get_smoothed_speed(_left_speeds),
+		_prev_right_local_spec,
+		_curr_right_local_spec,
+		_prev_right_local_spec.distance_to(_curr_right_local_spec) * inv_dt if in_practice else _get_smoothed_speed(_right_speeds),
+		_left_roll_deg,
+		_right_roll_deg
+	)
+
+func _step_exercise_practice(dt: float) -> void:
+	var practice := active_mechanic
+	if practice == null or practice.practice_completed:
+		return
+	_evaluate_safety_monitors(dt)
+	if GameFlow.current_state != ZenoEnums.AppState.EXERCISE_PRACTICE:
+		return
+	var board := practice as BoardSmashMechanic
+	if board != null:
+		board.update_practice_guide(dt)
+	var tracked := not _practice_controller_missing()
+	if not tracked:
+		_reset_head_yaw_speeds()
+		if board != null:
+			board.reset_practice_arming()
+	if tracked and _practice_has_previous_pose and dt > 0.0 and dt <= 0.25:
+		_update_active_mechanic(dt, true)
+		if practice.practice_completed:
+			GameFlow.complete_exercise_practice()
+	if _exercise_practice_guide != null:
+		_exercise_practice_guide.step(practice, dt)
+	_practice_has_previous_pose = tracked
+
+func _practice_controller_missing() -> bool:
+	if not Platform.is_xr_active or active_mechanic == null or not active_mechanic.requires_hands():
+		return false
+	var board := active_mechanic as BoardSmashMechanic
+	if board != null:
+		return not (_left_tracked if board.practice_uses_left_hand() else _right_tracked)
+	var hand_mode := active_mechanic.hand_mode
+	var need_left := hand_mode != ZenoEnums.HandMode.RIGHT_ONLY \
+		and active_mechanic.get_practice_hand_position(ZenoEnums.Hand.LEFT, 0.0).is_finite()
+	var need_right := hand_mode != ZenoEnums.HandMode.LEFT_ONLY \
+		and active_mechanic.get_practice_hand_position(ZenoEnums.Hand.RIGHT, 0.0).is_finite()
+	return (need_left and not _left_tracked) or (need_right and not _right_tracked)
+
 func _evaluate_safety_monitors(dt: float) -> void:
+	var in_practice := GameFlow.current_state == ZenoEnums.AppState.EXERCISE_PRACTICE
 	var uses_hands := (active_mechanic == null) or active_mechanic.requires_hands()
 	if uses_hands:
-		if auto_pause_monitor.evaluate(
+		if not in_practice and auto_pause_monitor.evaluate(
 			_curr_left_local_spec, _curr_right_local_spec,
 			GameFlow.profile.lap_point_from_chest_m, dt,
 			_left_tracked, _right_tracked, -0.15
@@ -558,7 +603,7 @@ func _evaluate_safety_monitors(dt: float) -> void:
 			var h_mode := int(GameFlow.settings.get("hand_mode", ZenoEnums.HandMode.BOTH_HANDS))
 			var need_l := (h_mode != ZenoEnums.HandMode.RIGHT_ONLY) and GameFlow.profile.left_enabled
 			var need_r := (h_mode != ZenoEnums.HandMode.LEFT_ONLY) and GameFlow.profile.right_enabled
-			var input_lost := (need_l and not _left_tracked) or (need_r and not _right_tracked)
+			var input_lost := _practice_controller_missing() if in_practice else (need_l and not _left_tracked) or (need_r and not _right_tracked)
 			if input_lost:
 				_input_lost_timer_s += dt
 				if _input_lost_timer_s >= 2.5:
@@ -583,14 +628,14 @@ func _evaluate_safety_monitors(dt: float) -> void:
 		)
 		return
 
-	if not GameFlow.is_endless_mode() and rest_monitor.evaluate(dt):
+	if not in_practice and not GameFlow.is_endless_mode() and rest_monitor.evaluate(dt):
 		GameFlow.pause_session(
 			ZenoEnums.PauseReason.REST_REMINDER,
 			ZenoI18n.get_pause_message(ZenoEnums.PauseReason.REST_REMINDER)
 		)
 
 func _on_target_hit_feedback(_hand: int, _points: int, streak: int, _is_solid: bool) -> void:
-	var ex := GameFlow.get_current_exercise_id()
+	var ex := GameFlow.practice_exercise_id if GameFlow.current_state == ZenoEnums.AppState.EXERCISE_PRACTICE else GameFlow.get_current_exercise_id()
 	var sfx := "wood_crack" if (
 		ex == ZenoEnums.ExerciseId.BOARD_SMASH
 		or ex == ZenoEnums.ExerciseId.WIDE_SPLIT
@@ -680,6 +725,36 @@ func _spawn_hit_burst_vfx(world_pos: Vector3, points: int, streak: int, is_solid
 	tw.chain().tween_callback(popup.queue_free)
 
 func _on_flow_state_changed(prev: int, next_state: int) -> void:
+	var practice_state := ZenoEnums.AppState.EXERCISE_PRACTICE
+	var was_in_practice := prev == practice_state or (prev == ZenoEnums.AppState.PAUSED and GameFlow.state_before_pause == practice_state)
+	if next_state == practice_state:
+		_practice_has_previous_pose = false
+		_reset_head_yaw_speeds()
+		lean_monitor.reset()
+		_input_lost_timer_s = 0.0
+		if prev != ZenoEnums.AppState.PAUSED or active_mechanic == null \
+			or (GameFlow.practice_feedback_remaining_s == 0.0 and active_mechanic.body_frame != GameFlow.body_frame):
+			var exercise_id := GameFlow.practice_exercise_id
+			active_mechanic = _instantiate_exercise(exercise_id)
+			active_mechanic.setup(
+				exercise_id, GameFlow.profile, GameFlow.body_frame,
+				GameFlow.get_current_preset(), int(GameFlow.settings.get("hand_mode", ZenoEnums.HandMode.BOTH_HANDS)), arena_root, true
+			)
+			_exercise_practice_guide = null
+			if active_mechanic is BoardSmashMechanic:
+				(active_mechanic as BoardSmashMechanic).start_practice()
+			else:
+				_exercise_practice_guide = ExercisePracticeGuide.new()
+				arena_root.add_child(_exercise_practice_guide)
+				_exercise_practice_guide.setup(active_mechanic)
+		elif active_mechanic is BoardSmashMechanic:
+			(active_mechanic as BoardSmashMechanic).reset_practice_arming()
+	elif was_in_practice and active_mechanic != null:
+		active_mechanic.stop_sustained_audio()
+		if next_state != ZenoEnums.AppState.PAUSED:
+			active_mechanic.clear_arena()
+			active_mechanic = null
+			_exercise_practice_guide = null
 	if next_state == ZenoEnums.AppState.ROUND_PLAY:
 		_reset_head_yaw_speeds()
 	if prev == ZenoEnums.AppState.ROUND_PLAY and next_state != ZenoEnums.AppState.ROUND_PLAY and active_mechanic != null:
@@ -693,11 +768,7 @@ func _on_flow_state_changed(prev: int, next_state: int) -> void:
 				_active_mech_dist_offset_m = latest_off
 				active_mechanic.apply_target_distance_offset(_active_mech_dist_offset_m)
 	if arena_root != null:
-		arena_root.visible = (
-			next_state == ZenoEnums.AppState.ROUND_INTRO
-			or next_state == ZenoEnums.AppState.ROUND_PLAY
-			or next_state == ZenoEnums.AppState.ROUND_OUTRO
-		)
+		arena_root.visible = _is_in_active_round()
 	if next_state == ZenoEnums.AppState.ROUND_OUTRO and prev == ZenoEnums.AppState.ROUND_PLAY and active_mechanic != null:
 		# Rest starts on a clean screen: only the UI stays up between rounds.
 		active_mechanic.clear_arena()
@@ -714,7 +785,8 @@ func _on_flow_state_changed(prev: int, next_state: int) -> void:
 			active_mechanic = null
 	if next_state == ZenoEnums.AppState.RESULTS or next_state == ZenoEnums.AppState.SESSION_START:
 		Platform.play_sfx("gong", 0)
-	Platform.play_music(ZenoMusic.track_for_state(next_state, Platform.current_music_track))
+	var standalone_practice := GameFlow.practice_from_preview and (next_state == practice_state or next_state == ZenoEnums.AppState.PAUSED)
+	Platform.play_music(ZenoMusic.TRACK_MENU if standalone_practice else ZenoMusic.track_for_state(next_state, Platform.current_music_track))
 
 func _on_round_started(_round_idx: int, exercise_id: int) -> void:
 	auto_pause_monitor.reset()
@@ -821,9 +893,7 @@ func _on_xr_button_pressed(action_name: String, hand: int) -> void:
 
 func _on_tracking_origin_recentered() -> void:
 	_rebuild_body_frame_from_camera()
-	if GameFlow.current_state == ZenoEnums.AppState.ROUND_INTRO \
-		or GameFlow.current_state == ZenoEnums.AppState.ROUND_PLAY \
-		or GameFlow.current_state == ZenoEnums.AppState.ROUND_OUTRO:
+	if _is_in_active_round():
 		GameFlow.pause_session(
 			ZenoEnums.PauseReason.RECENTER_REQUIRED,
 			ZenoI18n.get_pause_message(ZenoEnums.PauseReason.RECENTER_REQUIRED)
@@ -946,7 +1016,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_R:
 				Platform.simulate_recenter()
 			KEY_ESCAPE:
-				if GameFlow.current_state == ZenoEnums.AppState.ROUND_INTRO or GameFlow.current_state == ZenoEnums.AppState.ROUND_PLAY or GameFlow.current_state == ZenoEnums.AppState.ROUND_OUTRO:
+				if _is_in_active_round():
 					GameFlow.pause_session(ZenoEnums.PauseReason.MANUAL)
 				elif GameFlow.current_state == ZenoEnums.AppState.MODE_SELECT:
 					GameFlow.close_mode_select()

@@ -37,6 +37,8 @@ func run_all(host_root: Node = null) -> Dictionary:
 	test_mascot_fov_and_seven_demos()
 	test_input_lock_and_safety_monitors()
 	test_ex01_board_smash()
+	test_board_smash_practice(host_root)
+	test_exercise_practices(host_root)
 	test_ex02_wide_split()
 	test_ex03_sky_reach()
 	test_ex04_orbit_flow()
@@ -346,6 +348,177 @@ func _bs_frame(bs: BoardSmashMechanic, dt: float, prev: Vector3, curr: Vector3, 
 		bs.update_mechanic(dt, Vector3(0, 0.25, 0), Vector3(0, 0, 1), 0.0, prev, curr, speed, lap, lap, 0.0, 0.0, 0.0)
 	else:
 		bs.update_mechanic(dt, Vector3(0, 0.25, 0), Vector3(0, 0, 1), 0.0, lap, lap, 0.0, prev, curr, speed, 0.0, 0.0)
+
+func test_board_smash_practice(host_root: Node) -> void:
+	var flow := GameFlowController.new()
+	var save_dir := "user://board_smash_practice_test_%d" % Time.get_ticks_usec()
+	var absolute_save_dir := ProjectSettings.globalize_path(save_dir)
+	DirAccess.make_dir_recursive_absolute(absolute_save_dir)
+	var save := SaveServiceClass.new(save_dir)
+	flow._fallback_save_svc = save
+	flow.open_exercise_preview(ZenoEnums.ExerciseId.BOARD_SMASH)
+	flow.open_mode_select_for_exercise(ZenoEnums.ExerciseId.BOARD_SMASH)
+	flow.start_selected_workout(ZenoEnums.WorkoutMode.STANDARD)
+	flow.advance_round_timer(20.0)
+	_assert_true("BOARD-PRACTICE", flow.current_state == ZenoEnums.AppState.EXERCISE_PRACTICE and flow.session_elapsed_s == 0.0,
+		"First Board Smash opens unscored practice before the workout clock starts")
+	flow.leave_exercise_practice()
+	var skipped := flow.current_state == ZenoEnums.AppState.ROUND_INTRO and not bool(save.load_settings()["board_smash_practice_completed"])
+	flow.start_single_exercise(ZenoEnums.ExerciseId.BOARD_SMASH)
+	_assert_true("BOARD-PRACTICE", skipped and flow.current_state == ZenoEnums.AppState.EXERCISE_PRACTICE,
+		"Skipping starts the round intro and leaves practice eligible next session")
+
+	var arena := Node3D.new()
+	if host_root != null:
+		host_root.add_child(arena)
+	var practice := BoardSmashMechanic.new()
+	practice.setup(ZenoEnums.ExerciseId.BOARD_SMASH, flow.profile, BodyFrame.new(), flow.get_current_preset(), ZenoEnums.HandMode.RIGHT_ONLY, arena)
+	practice.start_practice()
+	var target := practice._hit_pos_spec
+	var ghost := arena.get_node_or_null("PracticeGhostHand") as ZenoHandVisual
+	var initial_ghost_pos := ghost.position if ghost != null else Vector3.ZERO
+	practice.update_practice_guide(1.13)
+	var guide_moves := ghost != null and ghost.position.distance_to(initial_ghost_pos) > 0.05
+	var back := target - Vector3(0.0, 0.0, 0.40)
+	var contact := target - Vector3(0.0, 0.0, practice.get_palm_to_board_m(BoardSmashMechanic.PATTERN_FRONT) - 0.01)
+	_bs_frame(practice, 20.0, back, back, 0.0)
+	practice.simulate_auto_action()
+	_bs_frame(practice, 0.016, back, contact, 0.20)
+	_assert_true("BOARD-PRACTICE", guide_moves and not practice.practice_uses_left_hand() and not practice.practice_completed and practice.has_pending_interaction(),
+		"Ghost uses the enabled hand and practice waits through slow pushes, time, and Auto-Hit")
+	_bs_frame(practice, 0.016, back, back, 0.0)
+	var hits_before := practice._tracker().hits
+	_bs_frame(practice, 0.016, back, contact, 1.6)
+	_assert_true("BOARD-PRACTICE", practice.practice_completed and not practice.has_pending_interaction() and practice._tracker().hits == hits_before,
+		"A valid strike completes practice without counting a workout hit")
+	if practice.practice_completed:
+		flow.complete_exercise_practice()
+	flow.advance_round_timer(GameFlowController.EXERCISE_PRACTICE_SUCCESS_SECONDS + 0.05)
+	var continued := flow.current_state == ZenoEnums.AppState.ROUND_INTRO and flow.session_elapsed_s == 0.0
+	var completed := bool(save.load_settings()["completed_exercise_practices"].get(str(ZenoEnums.ExerciseId.BOARD_SMASH), false))
+	flow.start_single_exercise(ZenoEnums.ExerciseId.BOARD_SMASH)
+	var skips_completed := flow.current_state == ZenoEnums.AppState.ROUND_INTRO
+	flow.open_exercise_preview(ZenoEnums.ExerciseId.BOARD_SMASH)
+	flow.replay_exercise_practice()
+	var replay_started := flow.current_state == ZenoEnums.AppState.EXERCISE_PRACTICE
+	flow.pause_session(ZenoEnums.PauseReason.MANUAL)
+	flow.cancel_paused_exercise_practice()
+	_assert_true("BOARD-PRACTICE", continued and completed and skips_completed and replay_started and flow.current_state == ZenoEnums.AppState.EXERCISE_PREVIEW,
+		"Success persists and advances automatically, and practice can be replayed from preview")
+	arena.free()
+	save.delete_all_saved_data()
+	DirAccess.remove_absolute(absolute_save_dir)
+	flow._exit_tree()
+	flow.free()
+
+func test_exercise_practices(host_root: Node) -> void:
+	var flow := GameFlowController.new()
+	flow.settings["board_smash_practice_completed"] = true
+	_assert_true("PRACTICE-LEGACY", flow.is_exercise_practice_completed(ZenoEnums.ExerciseId.BOARD_SMASH),
+		"Existing Board Smash practice completion is preserved")
+	var exercises: Array[MechanicBase] = [
+		WideSplitMechanic.new(), SkyReachMechanic.new(), OrbitFlowMechanic.new(), WristTwistMechanic.new(),
+		TorsoTwistMechanic.new(), HorizonGazeMechanic.new(), ShoulderPressMechanic.new(),
+		BicepCurlMechanic.new(), ArmCirclesMechanic.new(), LateralRaiseMechanic.new()
+	]
+	var ids := SessionDraw.get_all_exercises()
+	for i in range(exercises.size()):
+		var id := ids[i + 1]
+		flow.open_exercise_preview(id)
+		flow.replay_exercise_practice()
+		var replay_ok := flow.current_state == ZenoEnums.AppState.EXERCISE_PRACTICE and flow.practice_exercise_id == id and flow.practice_from_preview
+		flow.leave_exercise_practice()
+		flow.start_single_exercise(id)
+		var first_run_ok := flow.current_state == ZenoEnums.AppState.EXERCISE_PRACTICE and flow.practice_exercise_id == id and not flow.practice_from_preview
+		var failed_modes: Array[int] = []
+		for hand_mode: int in ZenoEnums.HandMode.values():
+			var mechanic: MechanicBase = exercises[i].get_script().new()
+			var arena := Node3D.new()
+			if host_root != null:
+				host_root.add_child(arena)
+			mechanic.setup(id, flow.profile, BodyFrame.new(), flow.get_current_preset(), hand_mode, arena, true)
+			var guide := ExercisePracticeGuide.new()
+			arena.add_child(guide)
+			guide.setup(mechanic)
+			var has_guide := guide.get_child_count() > 0
+			var score := mechanic._tracker().combo_total_score
+			var hits := mechanic._tracker().hits
+			_follow_exercise_practice(mechanic)
+			var isolated := mechanic._tracker().hits == hits and mechanic._tracker().combo_total_score == score
+			if not (has_guide and mechanic.practice_completed and isolated):
+				failed_modes.append(hand_mode)
+			arena.free()
+		_assert_true("EXERCISE-PRACTICE", replay_ok and first_run_ok and failed_modes.is_empty(),
+			"%s opens in both flows and guided movement succeeds unscored in every hand mode (failed modes: %s)" % [
+				ZenoEnums.get_exercise_title(id), str(failed_modes)
+			])
+	test_quick_break_practice_progress(flow)
+	flow.free()
+
+func test_quick_break_practice_progress(flow: GameFlowController) -> void:
+	var absolute_save_dir := ProjectSettings.globalize_path("user://practice_progress_test_%d" % Time.get_ticks_usec())
+	DirAccess.make_dir_recursive_absolute(absolute_save_dir)
+	var save := SaveServiceClass.new(absolute_save_dir)
+	flow._fallback_save_svc = save
+	flow.start_quick_break()
+	var first := ZenoEnums.ExerciseId.WIDE_SPLIT
+	var second := ZenoEnums.ExerciseId.SKY_REACH
+	flow.session_lineup = [first, second, first]
+	flow._practice_offered.clear()
+	flow._enter_round_intro(0)
+	var first_offered := flow.current_state == ZenoEnums.AppState.EXERCISE_PRACTICE and flow.practice_exercise_id == first
+	flow.leave_exercise_practice()
+	flow._enter_round_intro(1)
+	var second_offered := flow.current_state == ZenoEnums.AppState.EXERCISE_PRACTICE and flow.practice_exercise_id == second
+	flow.complete_exercise_practice()
+	flow.advance_round_timer(GameFlowController.EXERCISE_PRACTICE_SUCCESS_SECONDS + 0.01)
+	var continues_second := flow.current_state == ZenoEnums.AppState.ROUND_INTRO and flow.current_round_index == 1
+	flow._enter_round_intro(2)
+	var no_repeat := flow.current_state == ZenoEnums.AppState.ROUND_INTRO
+	flow.settings = save.load_settings()
+	var only_second_saved := flow.is_exercise_practice_completed(second) and not flow.is_exercise_practice_completed(first)
+	_assert_true("PRACTICE-QUICK-BREAK", first_offered and second_offered and continues_second and no_repeat and only_second_saved,
+		"Quick Break offers each new exercise once per session and stores completion only for the exercise attempted successfully")
+	save.delete_all_saved_data()
+	DirAccess.remove_absolute(absolute_save_dir)
+	flow._exit_tree()
+
+func _follow_exercise_practice(mechanic: MechanicBase) -> void:
+	var dt := 1.0 / 72.0
+	var last_left := Vector3.ZERO
+	var last_right := Vector3.ZERO
+	var last_angle := 0.0
+	var head := Vector3(0.0, 0.30, 0.0)
+	for frame in range(800):
+		var phase := fposmod(float(frame) * dt, ExercisePracticeGuide.PERIOD_S) / ExercisePracticeGuide.PERIOD_S
+		var left := mechanic.get_practice_hand_position(ZenoEnums.Hand.LEFT, phase)
+		var right := mechanic.get_practice_hand_position(ZenoEnums.Hand.RIGHT, phase)
+		if mechanic.hand_mode == ZenoEnums.HandMode.RIGHT_ONLY:
+			left = Vector3.INF
+		elif mechanic.hand_mode == ZenoEnums.HandMode.LEFT_ONLY:
+			right = Vector3.INF
+		left = left if left.is_finite() else Vector3(-0.22, -0.34, 0.06)
+		right = right if right.is_finite() else Vector3(0.22, -0.34, 0.06)
+		var gaze := mechanic.get_practice_gaze_target()
+		var angle := 0.0
+		var head_fwd := Vector3.BACK
+		if gaze.is_finite():
+			var progress := ExercisePracticeGuide.gaze_progress(mechanic.exercise_id, phase)
+			angle = atan2(gaze.x, gaze.z) * progress
+			var radius := Vector2(gaze.x, gaze.z).length()
+			head_fwd = (Vector3(sin(angle) * radius, gaze.y, cos(angle) * radius) - head).normalized()
+		mechanic.update_mechanic(
+			dt, head, head_fwd, rad_to_deg(absf(angle - last_angle)) / dt,
+			last_left, left, last_left.distance_to(left) / dt,
+			last_right, right, last_right.distance_to(right) / dt,
+			mechanic.get_practice_hand_roll(ZenoEnums.Hand.LEFT, phase),
+			mechanic.get_practice_hand_roll(ZenoEnums.Hand.RIGHT, phase)
+		)
+		if mechanic.practice_completed:
+			return
+		last_left = left
+		last_right = right
+		last_angle = angle
 
 func test_ex02_wide_split() -> void:
 	var t := MechanicsMath.wide_split_compute_targets(0.40, 0.60, 0.75, 20.0)
@@ -957,6 +1130,7 @@ func test_round_pacing_wind_down_and_rep_goals() -> void:
 	# Timed round: clock 0 -> wind-down (still ROUND_PLAY), then the fallback cap ends it.
 	var flow := GameFlowController.new()
 	flow.start_single_exercise(ZenoEnums.ExerciseId.BOARD_SMASH)
+	flow.leave_exercise_practice()
 	flow.advance_round_timer(3.1)
 	flow.advance_round_timer(GameFlowController.SINGLE_EXERCISE_SECONDS + 0.1)
 	_assert_true("WIND-DOWN", flow.current_state == ZenoEnums.AppState.ROUND_PLAY and flow.round_winding_down, "Timer hitting 0 starts a wind-down instead of cutting the live object off")
@@ -965,6 +1139,7 @@ func test_round_pacing_wind_down_and_rep_goals() -> void:
 	# Rep-based round: no countdown end, only explicit completion (or the hidden safety cap).
 	var flow2 := GameFlowController.new()
 	flow2.start_single_exercise(ZenoEnums.ExerciseId.LATERAL_RAISE)
+	flow2.leave_exercise_practice()
 	flow2.advance_round_timer(3.1)
 	flow2.require_explicit_round_completion = true
 	flow2.advance_round_timer(90.0)
@@ -1213,7 +1388,7 @@ func test_calibration_and_persistence() -> void:
 	var rt := ComfortProfile.from_dict(cp.to_dict())
 	_assert_true("CAL-DESK", absf(rt.desk_edge_z_m - cp.desk_edge_z_m) < 1e-4 and absf(rt.shoulder_height_m - cp.shoulder_height_m) < 1e-4 and absf(rt.get_overhead_reach_m(ZenoEnums.Hand.LEFT) - cp.get_overhead_reach_m(ZenoEnums.Hand.LEFT)) < 1e-4, "Shoulder, overhead reach and desk survive save/load")
 
-	var temp_dir := "/tmp/zenofit_v1_test_" + str(Time.get_ticks_usec())
+	var temp_dir := ProjectSettings.globalize_path("user://zenofit_v1_test_%d" % Time.get_ticks_usec())
 	DirAccess.make_dir_recursive_absolute(temp_dir)
 	var svc := SaveServiceClass.new(temp_dir)
 	var p := ComfortProfile.create_default()
@@ -1253,6 +1428,7 @@ func test_ui_flow_hud_ergonomics_and_no_debug_strings(host_root: Node = null) ->
 	flow.open_exercise_preview(ZenoEnums.ExerciseId.BOARD_SMASH)
 	_assert_true("FLOW-UI", flow.current_state == ZenoEnums.AppState.EXERCISE_PREVIEW, "Opens EXERCISE_PREVIEW")
 	flow.start_single_exercise(ZenoEnums.ExerciseId.BOARD_SMASH)
+	flow.leave_exercise_practice()
 	flow.advance_round_timer(3.1)
 	_assert_true("FLOW-UI", flow.current_state == ZenoEnums.AppState.ROUND_PLAY and not flow.settings.has("input_mode"), "Starts ROUND_PLAY (controller-only: no input-mode setting)")
 	flow.pause_session(ZenoEnums.PauseReason.MANUAL, "Paused")
@@ -1309,6 +1485,7 @@ func test_ui_flow_hud_ergonomics_and_no_debug_strings(host_root: Node = null) ->
 		ZenoEnums.AppState.MAIN_MENU,
 		ZenoEnums.AppState.EXERCISE_SELECT, ZenoEnums.AppState.EXERCISE_PREVIEW,
 		ZenoEnums.AppState.MODE_SELECT,
+		ZenoEnums.AppState.EXERCISE_PRACTICE,
 		ZenoEnums.AppState.CALIBRATION, ZenoEnums.AppState.ROUND_PLAY,
 		ZenoEnums.AppState.PAUSED, ZenoEnums.AppState.RESULTS,
 		ZenoEnums.AppState.SETTINGS, ZenoEnums.AppState.TUTORIAL,
@@ -1323,6 +1500,7 @@ func test_ui_flow_hud_ergonomics_and_no_debug_strings(host_root: Node = null) ->
 	var seq := [
 		ZenoEnums.AppState.MAIN_MENU, ZenoEnums.AppState.EXERCISE_SELECT,
 		ZenoEnums.AppState.EXERCISE_PREVIEW, ZenoEnums.AppState.MODE_SELECT,
+		ZenoEnums.AppState.EXERCISE_PRACTICE,
 		ZenoEnums.AppState.ROUND_PLAY,
 		ZenoEnums.AppState.PAUSED, ZenoEnums.AppState.SETTINGS,
 		ZenoEnums.AppState.PAUSED, ZenoEnums.AppState.EXIT_CONFIRM,
@@ -1411,7 +1589,7 @@ func test_localization_en_id(host_root: Node = null) -> void:
 	)
 
 	# Persistence roundtrip in SaveServiceClass
-	var temp_dir := "/tmp/zenofit_i18n_test_" + str(Time.get_ticks_usec())
+	var temp_dir := ProjectSettings.globalize_path("user://zenofit_i18n_test_%d" % Time.get_ticks_usec())
 	DirAccess.make_dir_recursive_absolute(temp_dir)
 	var svc := SaveServiceClass.new(temp_dir)
 	var s := svc.load_settings()
@@ -1459,6 +1637,7 @@ func test_localization_en_id(host_root: Node = null) -> void:
 		ZenoEnums.AppState.MAIN_MENU,
 		ZenoEnums.AppState.EXERCISE_SELECT, ZenoEnums.AppState.EXERCISE_PREVIEW,
 		ZenoEnums.AppState.MODE_SELECT,
+		ZenoEnums.AppState.EXERCISE_PRACTICE,
 		ZenoEnums.AppState.CALIBRATION, ZenoEnums.AppState.ROUND_PLAY,
 		ZenoEnums.AppState.PAUSED, ZenoEnums.AppState.RESULTS,
 		ZenoEnums.AppState.SETTINGS, ZenoEnums.AppState.TUTORIAL,
@@ -1707,7 +1886,7 @@ func test_gameplay_sfx_samples() -> void:
 func test_endless_mode_and_zero_scoring() -> void:
 	# 1. Pre-game Mode Selection navigation (Quick Break & Single Exercise)
 	var flow := GameFlowController.new()
-	var temp_dir := "/tmp/zenofit_endless_test_" + str(Time.get_ticks_usec())
+	var temp_dir := ProjectSettings.globalize_path("user://zenofit_endless_test_%d" % Time.get_ticks_usec())
 	DirAccess.make_dir_recursive_absolute(temp_dir)
 	var svc := SaveServiceClass.new(temp_dir)
 	flow._fallback_save_svc = svc
@@ -1730,6 +1909,7 @@ func test_endless_mode_and_zero_scoring() -> void:
 	# 2. Single-exercise Endless runs continuously past timer & safety caps until paused
 	flow.open_mode_select_for_exercise(ZenoEnums.ExerciseId.BOARD_SMASH)
 	flow.start_selected_workout(ZenoEnums.WorkoutMode.ENDLESS)
+	flow.leave_exercise_practice()
 	flow.advance_round_timer(3.1) # finish ROUND_INTRO
 	for _step in range(30):
 		flow.advance_round_timer(10.0) # 300 s (> 45 s timed & > 180 s rep safety cap)
@@ -1807,6 +1987,7 @@ func test_endless_mode_and_zero_scoring() -> void:
 	# 5. Endless Quick Break Mix streams past 5 rounds without consecutive Level B or back-to-back repeats
 	flow.start_quick_break(ZenoEnums.WorkoutMode.ENDLESS)
 	for _round in range(7):
+		flow.leave_exercise_practice()
 		flow.advance_round_timer(3.1) # ROUND_INTRO -> ROUND_PLAY
 		flow.complete_active_round()  # ROUND_PLAY -> ROUND_OUTRO
 		flow.advance_round_timer(2.1) # ROUND_OUTRO -> next ROUND_INTRO (appends batch after round 5)

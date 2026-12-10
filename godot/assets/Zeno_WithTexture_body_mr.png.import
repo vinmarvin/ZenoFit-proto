@@ -3,9 +3,11 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://7l4efujj5lif"
-path="res://.godot/imported/Zeno_WithTexture_body_mr.png-3eb73091902bd76f99fe500ce9264a06.ctex"
+path.s3tc="res://.godot/imported/Zeno_WithTexture_body_mr.png-3eb73091902bd76f99fe500ce9264a06.s3tc.ctex"
+path.etc2="res://.godot/imported/Zeno_WithTexture_body_mr.png-3eb73091902bd76f99fe500ce9264a06.etc2.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
+"vram_texture": true
 }
 generator_parameters={
 "md5": "e7a19106f790614e952eabc689f323c2"
@@ -14,11 +16,11 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/Zeno_WithTexture_body_mr.png"
-dest_files=["res://.godot/imported/Zeno_WithTexture_body_mr.png-3eb73091902bd76f99fe500ce9264a06.ctex"]
+dest_files=["res://.godot/imported/Zeno_WithTexture_body_mr.png-3eb73091902bd76f99fe500ce9264a06.s3tc.ctex", "res://.godot/imported/Zeno_WithTexture_body_mr.png-3eb73091902bd76f99fe500ce9264a06.etc2.ctex"]
 
 [params]
 
-compress/mode=0
+compress/mode=2
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/uastc_level=0
@@ -40,4 +42,4 @@ process/normal_map_invert_y=false
 process/hdr_as_srgb=false
 process/hdr_clamp_exposure=false
 process/size_limit=0
-detect_3d/compress_to=1
+detect_3d/compress_to=0

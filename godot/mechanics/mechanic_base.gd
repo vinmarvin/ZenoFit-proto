@@ -17,6 +17,8 @@ var target_distance_offset_m: float = 0.0
 
 var left_grasping: bool = true
 var right_grasping: bool = true
+var practice_mode: bool = false
+var practice_completed: bool = false
 
 var has_strike_kinematics: bool = false
 var prev_left_tip_spec: Vector3 = Vector3.ZERO
@@ -35,7 +37,8 @@ func setup(
 	p_body_frame: BodyFrame,
 	p_preset: DifficultyPreset,
 	p_hand_mode: int,
-	p_arena_root: Node3D
+	p_arena_root: Node3D,
+	p_practice_mode: bool = false
 ) -> void:
 	exercise_id = p_exercise_id
 	profile = p_profile
@@ -43,6 +46,8 @@ func setup(
 	preset = p_preset
 	hand_mode = p_profile.get_effective_hand_mode(p_hand_mode)
 	arena_root = p_arena_root
+	practice_mode = p_practice_mode
+	practice_completed = false
 	has_strike_kinematics = false
 	reps_done = 0
 	_winding_down = false
@@ -84,6 +89,19 @@ func update_mechanic(
 
 func simulate_auto_action() -> void:
 	pass
+
+func get_practice_hand_position(_hand: int, _phase: float) -> Vector3:
+	return Vector3.INF
+
+func get_practice_hand_roll(_hand: int, _phase: float) -> float:
+	return 0.0
+
+func get_practice_gaze_target() -> Vector3:
+	return Vector3.INF
+
+## Hold the start and end poses briefly, then loop back for the next demonstration.
+static func practice_motion_progress(phase: float) -> float:
+	return smoothstep(0.12, 0.60, phase) * (1.0 - smoothstep(0.78, 1.0, phase))
 
 func has_two_set_completion() -> bool:
 	return false
@@ -248,7 +266,7 @@ func _tracker() -> ZenoScoring.RoundScoreTracker:
 
 func _tempo() -> AdaptiveTempo:
 	var gf := _gf()
-	if gf != null:
+	if gf != null and not practice_mode:
 		return gf.adaptive_tempo
 	if _fallback_tempo == null:
 		var start_bpm := preset.start_tempo_bpm if preset != null else 60.0
@@ -257,7 +275,8 @@ func _tempo() -> AdaptiveTempo:
 	return _fallback_tempo
 
 func _record_hit_and_notify(hand: int, elapsed_s: float, lifetime_s: float, is_solid: bool = false, extra_bonus: int = 0) -> Dictionary:
-	if is_endless_session():
+	if practice_mode or is_endless_session():
+		practice_completed = practice_mode
 		var eb_endless := _eb()
 		if eb_endless != null:
 			eb_endless.target_hit.emit(hand, 0, 0, is_solid)
@@ -269,7 +288,8 @@ func _record_hit_and_notify(hand: int, elapsed_s: float, lifetime_s: float, is_s
 	return res
 
 func _record_direct_hit_and_notify(hand: int, base_pts: int, is_solid: bool = false) -> Dictionary:
-	if is_endless_session():
+	if practice_mode or is_endless_session():
+		practice_completed = practice_mode
 		var eb_endless := _eb()
 		if eb_endless != null:
 			eb_endless.target_hit.emit(hand, 0, 0, is_solid)
@@ -281,6 +301,8 @@ func _record_direct_hit_and_notify(hand: int, base_pts: int, is_solid: bool = fa
 	return res
 
 func _record_miss_and_notify() -> void:
+	if practice_mode:
+		return
 	if not is_endless_session():
 		_tracker().record_miss()
 	var eb := _eb()

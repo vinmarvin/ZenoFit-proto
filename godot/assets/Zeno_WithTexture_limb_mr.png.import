@@ -3,9 +3,11 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://dwnxdmhlmalca"
-path="res://.godot/imported/Zeno_WithTexture_limb_mr.png-66664e9248826f0974b01fb89ec44210.ctex"
+path.s3tc="res://.godot/imported/Zeno_WithTexture_limb_mr.png-66664e9248826f0974b01fb89ec44210.s3tc.ctex"
+path.etc2="res://.godot/imported/Zeno_WithTexture_limb_mr.png-66664e9248826f0974b01fb89ec44210.etc2.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
+"vram_texture": true
 }
 generator_parameters={
 "md5": "4787196988da7c7616dc0152c9e0c66d"
@@ -14,11 +16,11 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/Zeno_WithTexture_limb_mr.png"
-dest_files=["res://.godot/imported/Zeno_WithTexture_limb_mr.png-66664e9248826f0974b01fb89ec44210.ctex"]
+dest_files=["res://.godot/imported/Zeno_WithTexture_limb_mr.png-66664e9248826f0974b01fb89ec44210.s3tc.ctex", "res://.godot/imported/Zeno_WithTexture_limb_mr.png-66664e9248826f0974b01fb89ec44210.etc2.ctex"]
 
 [params]
 
-compress/mode=0
+compress/mode=2
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/uastc_level=0
@@ -40,4 +42,4 @@ process/normal_map_invert_y=false
 process/hdr_as_srgb=false
 process/hdr_clamp_exposure=false
 process/size_limit=0
-detect_3d/compress_to=1
+detect_3d/compress_to=0

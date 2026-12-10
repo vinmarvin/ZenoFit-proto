@@ -16,6 +16,7 @@ const WIND_DOWN_MAX_SECONDS: float = 4.5
 ## Rep-based rounds (no visible timer) still end after this hidden cap so Quick Break never deadlocks.
 const REP_ROUND_SAFETY_CAP_SECONDS: float = 180.0
 const RESUME_COUNTDOWN_SECONDS: float = 3.0
+const EXERCISE_PRACTICE_SUCCESS_SECONDS: float = 1.1
 const TARGET_DISTANCE_OFFSET_MIN_M: float = -0.10
 const TARGET_DISTANCE_OFFSET_MAX_M: float = 0.25
 
@@ -41,6 +42,8 @@ var settings: Dictionary = {
 	"hud_distance_m": 1.65,
 	"hud_scale": 1.0,
 	"target_distance_offset_m": 0.0,
+	"board_smash_practice_completed": false,
+	"completed_exercise_practices": {},
 	"display_refresh_hz": 72
 }
 
@@ -51,6 +54,10 @@ var workout_mode: int = ZenoEnums.WorkoutMode.STANDARD
 var mode_select_return_state: int = ZenoEnums.AppState.MAIN_MENU
 var filter_category: int = ZenoEnums.ExerciseCategory.ALL
 var tutorial_step: int = 0
+var practice_from_preview: bool = false
+var practice_feedback_remaining_s: float = 0.0
+var practice_exercise_id: int = ZenoEnums.ExerciseId.BOARD_SMASH
+var _practice_offered: Dictionary = {}
 var session_lineup: Array[int] = []
 var previous_session_lineup: Array[int] = []
 var current_round_index: int = 0
@@ -303,6 +310,7 @@ func begin_session() -> void:
 	covered_areas.clear()
 	session_elapsed_s = 0.0
 	current_round_index = 0
+	_practice_offered.clear()
 
 	if is_quick_break_mode:
 		session_lineup = SessionDraw.draw_quick_break_mix(previous_session_lineup)
@@ -321,15 +329,73 @@ func _reset_round_end_state() -> void:
 func _enter_round_intro(round_idx: int) -> void:
 	_reset_round_end_state()
 	current_round_index = round_idx
-	round_timer_s = ROUND_INTRO_SECONDS
 	var ex := get_current_exercise_id()
 	var area := ZenoEnums.get_exercise_area(ex)
 	if not covered_areas.has(area):
 		covered_areas.append(area)
+	if not _practice_offered.has(ex) and not is_exercise_practice_completed(ex):
+		_practice_offered[ex] = true
+		_open_exercise_practice(ex, false)
+		return
+	_start_round_countdown()
+
+func _start_round_countdown() -> void:
+	round_timer_s = ROUND_INTRO_SECONDS
 	_transition_to(ZenoEnums.AppState.ROUND_INTRO)
 	var eb := _get_event_bus()
 	if eb != null:
-		eb.mascot_demo_requested.emit(ex)
+		eb.mascot_demo_requested.emit(get_current_exercise_id())
+
+func replay_exercise_practice() -> void:
+	if current_state == ZenoEnums.AppState.EXERCISE_PREVIEW:
+		_open_exercise_practice(selected_exercise_id, true)
+
+func _open_exercise_practice(exercise_id: int, from_preview: bool) -> void:
+	practice_exercise_id = exercise_id
+	practice_from_preview = from_preview
+	practice_feedback_remaining_s = 0.0
+	_transition_to(ZenoEnums.AppState.EXERCISE_PRACTICE)
+	var eb := _get_event_bus()
+	if eb != null:
+		eb.mascot_demo_requested.emit(exercise_id)
+
+func is_exercise_practice_completed(exercise_id: int) -> bool:
+	if exercise_id == ZenoEnums.ExerciseId.BOARD_SMASH and bool(settings.get("board_smash_practice_completed", false)):
+		return true
+	var completed: Dictionary = settings.get("completed_exercise_practices", {})
+	return bool(completed.get(str(exercise_id), false))
+
+func complete_exercise_practice() -> void:
+	if current_state != ZenoEnums.AppState.EXERCISE_PRACTICE or practice_feedback_remaining_s > 0.0:
+		return
+	if not is_exercise_practice_completed(practice_exercise_id):
+		var completed: Dictionary = settings.get("completed_exercise_practices", {})
+		completed[str(practice_exercise_id)] = true
+		settings["completed_exercise_practices"] = completed
+		_get_save_service().save_settings(settings)
+	practice_feedback_remaining_s = EXERCISE_PRACTICE_SUCCESS_SECONDS
+
+func leave_exercise_practice() -> void:
+	if current_state != ZenoEnums.AppState.EXERCISE_PRACTICE:
+		return
+	var return_to_preview := practice_from_preview
+	practice_from_preview = false
+	practice_feedback_remaining_s = 0.0
+	if return_to_preview:
+		open_exercise_preview(practice_exercise_id)
+	else:
+		_start_round_countdown()
+
+func cancel_paused_exercise_practice() -> void:
+	if current_state != ZenoEnums.AppState.PAUSED or state_before_pause != ZenoEnums.AppState.EXERCISE_PRACTICE:
+		return
+	if practice_from_preview:
+		is_resume_counting_down = false
+		practice_from_preview = false
+		practice_feedback_remaining_s = 0.0
+		open_exercise_preview(practice_exercise_id)
+	else:
+		return_to_main_menu()
 
 func get_active_round_play_seconds() -> float:
 	return QUICK_BREAK_ROUND_SECONDS if is_quick_break_mode else SINGLE_EXERCISE_SECONDS
@@ -350,7 +416,12 @@ func advance_round_timer(dt: float) -> void:
 				_transition_to(state_before_pause)
 		return
 
-	if current_state == ZenoEnums.AppState.ROUND_INTRO:
+	if current_state == ZenoEnums.AppState.EXERCISE_PRACTICE:
+		if practice_feedback_remaining_s > 0.0:
+			practice_feedback_remaining_s = maxf(0.0, practice_feedback_remaining_s - dt)
+			if practice_feedback_remaining_s == 0.0:
+				leave_exercise_practice()
+	elif current_state == ZenoEnums.AppState.ROUND_INTRO:
 		round_timer_s -= dt
 		if round_timer_s <= 0.0:
 			round_timer_s = 0.0 if (is_endless_mode() and not is_quick_break_mode) else get_active_round_play_seconds()
@@ -396,7 +467,9 @@ func advance_round_timer(dt: float) -> void:
 
 ## Desktop "Next" / KEY_N: skip the intro countdown or end the current round right away.
 func skip_current_phase() -> void:
-	if current_state == ZenoEnums.AppState.ROUND_INTRO:
+	if current_state == ZenoEnums.AppState.EXERCISE_PRACTICE:
+		leave_exercise_practice()
+	elif current_state == ZenoEnums.AppState.ROUND_INTRO:
 		round_timer_s = 0.01
 	elif current_state == ZenoEnums.AppState.ROUND_PLAY:
 		_finish_current_round()
@@ -430,7 +503,8 @@ func _finish_current_round() -> void:
 func pause_session(reason: int, message: String = "") -> bool:
 	if current_state != ZenoEnums.AppState.ROUND_INTRO \
 		and current_state != ZenoEnums.AppState.ROUND_PLAY \
-		and current_state != ZenoEnums.AppState.ROUND_OUTRO:
+		and current_state != ZenoEnums.AppState.ROUND_OUTRO \
+		and current_state != ZenoEnums.AppState.EXERCISE_PRACTICE:
 		return false
 	state_before_pause = current_state
 	current_pause_reason = reason
@@ -491,6 +565,8 @@ func finish_session_to_results() -> void:
 func return_to_main_menu() -> void:
 	_reset_round_end_state()
 	is_resume_counting_down = false
+	practice_from_preview = false
+	practice_feedback_remaining_s = 0.0
 	var plat := _get_platform()
 	if plat != null:
 		plat.set_passthrough(false)

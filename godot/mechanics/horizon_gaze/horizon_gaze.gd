@@ -37,6 +37,9 @@ var _spawn_idx: int = 0
 func requires_hands() -> bool:
 	return false
 
+func get_practice_gaze_target() -> Vector3:
+	return _target_pos_spec
+
 func _on_start() -> void:
 	_spawn_idx = 0
 	_ensure_reticle()

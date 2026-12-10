@@ -1,7 +1,7 @@
 [gd_scene format=3 uid="uid://qt7iuwjkmjia"]
 
-[ext_resource type="Script" uid="uid://c7mq6wsfyu8pj" path="res://main.gd" id="1_ig7tw"]
 [ext_resource type="Script" uid="uid://derj4ll67tsw" path="res://mascot/floating_mascot_coach.gd" id="1_h2yge"]
+[ext_resource type="Script" uid="uid://c7mq6wsfyu8pj" path="res://main.gd" id="1_ig7tw"]
 [ext_resource type="Script" uid="uid://b0v8vfn3hnynx" path="res://ui/world_ui.gd" id="2_1bvp3"]
 [ext_resource type="Script" uid="uid://ie5now0r82pq" path="res://core/hand_visual.gd" id="3_lquwl"]
 
@@ -63,7 +63,6 @@ environment = SubResource("Environment_7mycd")
 transform = Transform3D(0.8480481, 0.3938068, -0.35458517, 0, 0.66913056, 0.74314487, 0.52991927, -0.63022256, 0.5674549, 0, 0, 0)
 light_color = Color(1, 0.96, 0.88, 1)
 light_energy = 0.82
-shadow_enabled = false
 
 [node name="StaticSeatedReferencePlatform" type="MeshInstance3D" parent="." unique_id=52265044]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.95, 0)

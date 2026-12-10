@@ -41,6 +41,8 @@ var _same_pattern_run: int = 0
 var _hand_armed: Dictionary = {ZenoEnums.Hand.LEFT: false, ZenoEnums.Hand.RIGHT: false}
 var _soft_hint_s: float = 0.0
 var _nudge_s: float = 0.0
+var _practice_guide: ZenoHandVisual
+var _practice_guide_time_s: float = 0.0
 
 ## Minimum distance between consecutive boards so the next one is never in nearly the same spot.
 const MIN_SPAWN_SEPARATION_M: float = 0.12
@@ -95,6 +97,8 @@ const SOLID_PUNCH_SPEED_GENTLE: float = 0.90
 const SOLID_PUNCH_SPEED_STANDARD: float = 1.10
 const SOLID_PUNCH_SPEED_ACTIVE: float = 1.30
 const POP_IN_S: float = 0.16
+const PRACTICE_BOARD_SCALE: float = 0.80
+const PRACTICE_GUIDE_SCALE: float = 0.64
 
 func has_pending_interaction() -> bool:
 	return _active_board != null
@@ -182,6 +186,45 @@ func _on_start() -> void:
 	_pattern = PATTERN_FRONT
 	status_hint = ZenoEnums.get_exercise_cue(exercise_id)
 
+func start_practice() -> void:
+	practice_mode = true
+	_spawn_board()
+	if _active_board == null or arena_root == null:
+		return
+	var is_left := practice_uses_left_hand()
+	_practice_guide = ZenoHandVisual.new()
+	arena_root.add_child(_practice_guide)
+	_practice_guide.setup_ghost(is_left, PackedFloat32Array(ZenoHandVisual.FIST_CURLS))
+	_practice_guide.name = "PracticeGhostHand"
+	update_practice_guide(0.0)
+
+func practice_uses_left_hand() -> bool:
+	return _active_hand == ZenoEnums.Hand.LEFT
+
+func reset_practice_arming() -> void:
+	_hand_armed[_active_hand] = false
+
+func update_practice_guide(dt: float) -> void:
+	if _practice_guide == null or practice_completed:
+		return
+	_practice_guide_time_s = fposmod(_practice_guide_time_s + dt, 2.4)
+	var t := _practice_guide_time_s
+	var progress := smoothstep(0.75, 1.13, t) * (1.0 - smoothstep(1.30, 1.95, t))
+	var forward := get_palm_to_board_m(PATTERN_FRONT)
+	var pullback := _get_hit_radius() + REARM_MARGIN_M + 0.02 + ZenoGeometry.HAND_STRIKE_REACH_M
+	var pose := _hit_pos_spec - Vector3(0.0, 0.0, lerpf(pullback, forward, progress))
+	# Keep the preview visible during the pullback and align it to the strike point at extension.
+	var pullback_fraction := 1.0 - progress
+	pose.x += (0.07 if practice_uses_left_hand() else -0.07) * pullback_fraction
+	pose.y += 0.14 * pullback_fraction
+	pose.z = maxf(pose.z, minf(0.23, _hit_pos_spec.z - forward))
+	var yaw := Basis(Vector3.UP, body_frame.get_godot_yaw_rad())
+	_practice_guide.place_from_controller(body_frame.to_godot_world(pose), yaw)
+	_practice_guide.scale = Vector3.ONE * PRACTICE_GUIDE_SCALE
+
+func _get_hit_radius() -> float:
+	return get_effective_hit_radius(maxf(0.16, preset.target_radius_m + 0.06))
+
 func update_mechanic(
 	dt: float,
 	_head_local_spec: Vector3,
@@ -197,6 +240,8 @@ func update_mechanic(
 	_right_roll_deg: float
 ) -> void:
 	if _active_board == null:
+		if practice_mode:
+			return
 		if _winding_down:
 			status_hint = ZenoI18n.pick("Time! Nice work — relax your arms", "Waktu habis! Bagus — rilekskan lengan")
 			return
@@ -217,7 +262,7 @@ func update_mechanic(
 	var r_tip_spd := right_tip_speed_mps if has_strike_kinematics else right_speed_mps
 
 	var req_hand := ZenoEnums.TargetHand.LEFT if _active_hand == ZenoEnums.Hand.LEFT else ZenoEnums.TargetHand.RIGHT
-	var hit_radius := get_effective_hit_radius(maxf(0.16, preset.target_radius_m + 0.06))
+	var hit_radius := _get_hit_radius()
 	var hit_l := ZenoGeometry.check_valid_strike_hit(
 		ZenoEnums.Hand.LEFT, profile.left_enabled, hand_mode, req_hand,
 		_hit_pos_spec, hit_radius,
@@ -273,7 +318,9 @@ func update_mechanic(
 
 	_update_hand_arming(l_curr_tip, r_curr_tip, hit_radius)
 
-	if _elapsed_s >= _lifetime_s:
+	if practice_mode and _soft_hint_s <= 0.0:
+		status_hint = _get_practice_instruction()
+	if not practice_mode and _elapsed_s >= _lifetime_s:
 		_record_miss_and_notify()
 		_tempo().record_target_outcome(false)
 		status_hint = ZenoI18n.pick("Reach out and punch before the board fades", "Julurkan tangan dan pukul sebelum papan hilang")
@@ -336,18 +383,23 @@ func _pick_pattern() -> String:
 func _spawn_board() -> void:
 	_active_hand = pick_hand_for_spawn(_spawn_count)
 	_spawn_count += 1
-	_pattern = _pick_pattern()
+	_pattern = PATTERN_FRONT if practice_mode else _pick_pattern()
 
 	var side_sign := -1.0 if _active_hand == ZenoEnums.Hand.LEFT else 1.0
 	var depth := get_board_depth_range(_active_hand, _pattern)
 	var spread := 0.6 if preset.tier == ZenoEnums.DifficultyTier.GENTLE else 1.0
 
-	# Randomised strike spot per pattern so the player has to cross over, stretch out and reach up.
 	var target := Vector3.ZERO
-	for _attempt in range(6):
-		target = _roll_spot(side_sign, spread, depth)
-		if Vector2(target.x, target.y).distance_to(Vector2(_prev_hit_pos_spec.x, _prev_hit_pos_spec.y)) >= MIN_SPAWN_SEPARATION_M:
-			break
+	if practice_mode:
+		var shoulder := profile.get_shoulder_local(_active_hand)
+		target = Vector3(_clamp_to_hand_side(shoulder.x, side_sign), 0.13, depth.x)
+		target = profile.clear_desk_zone(target, false)
+	else:
+		# Vary the spot so workout rounds use different reaches and strike directions.
+		for _attempt in range(6):
+			target = _roll_spot(side_sign, spread, depth)
+			if Vector2(target.x, target.y).distance_to(Vector2(_prev_hit_pos_spec.x, _prev_hit_pos_spec.y)) >= MIN_SPAWN_SEPARATION_M:
+				break
 
 	var local_rot_deg := Vector3.ZERO
 	match _pattern:
@@ -380,6 +432,14 @@ func _spawn_board() -> void:
 
 	var resolved := profile.resolve_obstacle_free_position(target, preset.target_radius_m)
 	_hit_pos_spec = _constrain_spot(resolved["position"], side_sign)
+	if practice_mode:
+		var contact := _hit_pos_spec - Vector3(0.0, 0.0, get_palm_to_board_m(_pattern))
+		if not bool(resolved["valid"]) or profile.is_in_desk_zone(_hit_pos_spec) \
+			or profile.is_violating_obstacle_zone(_hit_pos_spec, preset.target_radius_m) \
+			or contact.distance_to(profile.get_shoulder_local(_active_hand)) > profile.get_arm_length_m(_active_hand):
+			status_hint = ZenoI18n.pick("No clear spot for the practice board.", "Tidak ada ruang kosong untuk papan tutorial.")
+			return
+		status_hint = _get_practice_instruction()
 	_prev_hit_pos_spec = _hit_pos_spec
 	if _pattern == PATTERN_CROSS:
 		# Turn the board toward the striking shoulder: deeper crosses get a steeper angle.
@@ -404,11 +464,13 @@ func _spawn_board() -> void:
 		body_frame.get_godot_yaw_rad() + deg_to_rad(local_rot_deg.y),
 		deg_to_rad(local_rot_deg.z)
 	))
+	var final_scale := Vector3.ONE * (PRACTICE_BOARD_SCALE if practice_mode else 1.0)
+	board.scale = final_scale
 	if board.is_inside_tree():
-		board.scale = Vector3.ONE * 0.45
+		board.scale *= 0.45
 		var tw := board.create_tween()
 		tw.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
-		tw.tween_property(board, "scale", Vector3.ONE, POP_IN_S)
+		tw.tween_property(board, "scale", final_scale, POP_IN_S)
 	_active_board = board
 
 func _roll_spot(side_sign: float, spread: float, depth: Vector2) -> Vector3:
@@ -473,20 +535,34 @@ func _constrain_spot(p: Vector3, side_sign: float) -> Vector3:
 				break
 	return out
 
+func _get_practice_instruction() -> String:
+	return ZenoI18n.pick("Follow the left fist: pull back, then punch.", "Ikuti kepalan kiri: tarik, lalu pukul.") if practice_uses_left_hand() else \
+		ZenoI18n.pick("Follow the right fist: pull back, then punch.", "Ikuti kepalan kanan: tarik, lalu pukul.")
+
 func _strike_board(hand: int, is_solid: bool) -> void:
-	var res := _record_hit_and_notify(hand, _elapsed_s, _lifetime_s, is_solid)
-	_tempo().record_target_outcome(true)
+	if practice_mode:
+		practice_completed = true
+		if _practice_guide != null:
+			_practice_guide.hide()
+		status_hint = ZenoI18n.pick("Movement detected!", "Gerakan terdeteksi!")
+		_play_sfx("wood_crack")
+	else:
+		var res := _record_hit_and_notify(hand, _elapsed_s, _lifetime_s, is_solid)
+		_tempo().record_target_outcome(true)
+		var break_lbl := ZenoI18n.pick("Solid Break!", "Patahan Kuat!") if is_solid else ZenoI18n.pick("Clean Break!", "Patahan Rapi!")
+		status_hint = _format_hit_status(break_lbl, res)
 	_play_haptic("play_haptic_solid_strike" if is_solid else "play_haptic_light_strike", hand)
-	var break_lbl := ZenoI18n.pick("Solid Break!", "Patahan Kuat!") if is_solid else ZenoI18n.pick("Clean Break!", "Patahan Rapi!")
-	status_hint = _format_hit_status(break_lbl, res)
 	if _active_board != null:
 		_active_board.trigger_break()
 		if not _active_board.is_inside_tree():
 			_retire_node(_active_board)
 		_active_board = null
-	_beat_timer_s = maxf(0.18, _tempo().get_current_interval_seconds() * 0.25)
+	if not practice_mode:
+		_beat_timer_s = maxf(0.18, _tempo().get_current_interval_seconds() * 0.25)
 
 func simulate_auto_action() -> void:
+	if practice_mode:
+		return
 	if _active_board == null:
 		_spawn_board()
 	_elapsed_s = 0.35

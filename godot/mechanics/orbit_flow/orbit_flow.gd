@@ -114,6 +114,11 @@ func _create_progress_beads(col: Color, out_beads: Array[MeshInstance3D], out_ma
 		out_beads.append(mi)
 		out_mats.append(mat)
 
+func get_practice_hand_position(hand: int, phase: float) -> Vector3:
+	var is_left := hand == ZenoEnums.Hand.LEFT
+	var angle := TAU * phase * (_dir_sign_left() if is_left else _dir_sign_right())
+	return sample_ring_point_spec(_center_l_spec if is_left else _center_r_spec, preset.orbit_radius_m, angle + (0.0 if is_left else PI))
+
 func _on_start() -> void:
 	_outward_sweep = true
 	_dir_timer_s = 0.0
@@ -142,6 +147,11 @@ func _on_start() -> void:
 		"Trace mirrored outward circles along the tilted Zen rings",
 		"Putar keluar simetris mengikuti cincin Zen miring"
 	)
+	if practice_mode:
+		status_hint = ZenoI18n.pick(
+			"Look down and follow the moving guide around the ring.",
+			"Lihat ke bawah dan ikuti panduan yang bergerak mengelilingi cincin."
+		)
 
 func apply_target_distance_offset(new_offset_m: float) -> void:
 	super.apply_target_distance_offset(new_offset_m)
@@ -279,7 +289,7 @@ func update_mechanic(
 ) -> void:
 	_dir_timer_s += dt
 	_loop_elapsed_s += dt
-	if _dir_timer_s >= DIRECTION_SWITCH_SECONDS:
+	if not practice_mode and _dir_timer_s >= DIRECTION_SWITCH_SECONDS:
 		_dir_timer_s = 0.0
 		_outward_sweep = not _outward_sweep
 		_signed_progress_rad = 0.0

@@ -3,9 +3,11 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://dtp25aq6k5avn"
-path="res://.godot/imported/Zeno_WithTexture_green_mr.png-8232cff3c488ac1f9095f5178d7d0d24.ctex"
+path.s3tc="res://.godot/imported/Zeno_WithTexture_green_mr.png-8232cff3c488ac1f9095f5178d7d0d24.s3tc.ctex"
+path.etc2="res://.godot/imported/Zeno_WithTexture_green_mr.png-8232cff3c488ac1f9095f5178d7d0d24.etc2.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
+"vram_texture": true
 }
 generator_parameters={
 "md5": "a5722f19d53ffaacbc0ebe85c2933638"
@@ -14,11 +16,11 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/Zeno_WithTexture_green_mr.png"
-dest_files=["res://.godot/imported/Zeno_WithTexture_green_mr.png-8232cff3c488ac1f9095f5178d7d0d24.ctex"]
+dest_files=["res://.godot/imported/Zeno_WithTexture_green_mr.png-8232cff3c488ac1f9095f5178d7d0d24.s3tc.ctex", "res://.godot/imported/Zeno_WithTexture_green_mr.png-8232cff3c488ac1f9095f5178d7d0d24.etc2.ctex"]
 
 [params]
 
-compress/mode=0
+compress/mode=2
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/uastc_level=0
@@ -40,4 +42,4 @@ process/normal_map_invert_y=false
 process/hdr_as_srgb=false
 process/hdr_clamp_exposure=false
 process/size_limit=0
-detect_3d/compress_to=1
+detect_3d/compress_to=0

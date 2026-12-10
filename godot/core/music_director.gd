@@ -25,6 +25,7 @@ static func track_for_state(state: int, current_track: String = TRACK_NONE) -> S
 		ZenoEnums.AppState.BOOT:
 			return TRACK_NONE
 		ZenoEnums.AppState.SESSION_START, \
+		ZenoEnums.AppState.EXERCISE_PRACTICE, \
 		ZenoEnums.AppState.ROUND_INTRO, \
 		ZenoEnums.AppState.ROUND_PLAY, \
 		ZenoEnums.AppState.ROUND_OUTRO, \

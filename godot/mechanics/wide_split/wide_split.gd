@@ -63,6 +63,12 @@ func get_hand_pose_override() -> int:
 		return HAND_POSE_CUP
 	return HAND_POSE_NONE
 
+func get_practice_hand_position(hand: int, phase: float) -> Vector3:
+	var is_left := hand == ZenoEnums.Hand.LEFT
+	var gather := _orb_pos_spec + Vector3(-0.065 if is_left else 0.065, 0.0, 0.0)
+	var board: Vector3 = _targets["left_pos" if is_left else "right_pos"]
+	return gather.lerp(board, practice_motion_progress(phase))
+
 func _on_start() -> void:
 	_primed = false
 	_in_center = false
@@ -79,7 +85,6 @@ func _on_start() -> void:
 	_chi_orb.rotation.y = body_frame.get_godot_yaw_rad()
 
 	_spawn_pair()
-	status_hint = ZenoI18n.pick("Cup both hands around the chi orb to gather energy", "Tangkupkan kedua tangan di orb chi untuk mengumpulkan energi")
 
 func apply_target_distance_offset(new_offset_m: float) -> void:
 	super.apply_target_distance_offset(new_offset_m)
@@ -135,12 +140,13 @@ func update_mechanic(
 		spawn_prime_vfx(_orb_pos_spec, CHI_COLOR)
 		_play_haptic("play_haptic_light_touch", ZenoEnums.Hand.LEFT)
 		_play_haptic("play_haptic_light_touch", ZenoEnums.Hand.RIGHT)
-		status_hint = ZenoI18n.pick("Chi full! Make fists and open both arms wide to break the boards!", "Chi penuh! Kepalkan tangan lalu rentangkan lengan lebar ke papan!")
+		status_hint = ZenoI18n.pick("Chi full! Move out toward the board.", "Chi penuh! Rentangkan lengan ke arah papan.") if practice_mode and hand_mode != ZenoEnums.HandMode.BOTH_HANDS else \
+			ZenoI18n.pick("Chi full! Make fists and open both arms wide to break the boards!", "Chi penuh! Kepalkan tangan lalu rentangkan lengan lebar ke papan!")
 	elif not _primed:
 		if _in_center:
 			status_hint = ZenoI18n.pick("Gathering chi... %.0f%%", "Mengumpulkan chi... %.0f%%") % clampf(charge_ratio * 100.0, 0.0, 100.0)
 		else:
-			status_hint = ZenoI18n.pick("Bring both hands to the chi orb in front of your chest", "Bawa kedua tangan ke orb chi di depan dada")
+			status_hint = _get_gather_instruction()
 
 	if bool(eval["split_complete"]):
 		_trigger_split_hit()
@@ -192,7 +198,12 @@ func _spawn_pair() -> void:
 		_set_node_world_pos(_right_board, rp)
 		_right_board.rotation.y = body_frame.get_godot_yaw_rad() - deg_to_rad(72.0)
 
-	status_hint = ZenoI18n.pick("Cup both hands around the chi orb to gather energy", "Tangkupkan kedua tangan di orb chi untuk mengumpulkan energi")
+	status_hint = _get_gather_instruction()
+
+func _get_gather_instruction() -> String:
+	if practice_mode and hand_mode != ZenoEnums.HandMode.BOTH_HANDS:
+		return ZenoI18n.pick("Bring your hand to the chi orb.", "Bawa tangan ke orb chi.")
+	return ZenoI18n.pick("Bring both hands to the chi orb in front of your chest", "Bawa kedua tangan ke orb chi di depan dada")
 
 func _trigger_split_hit() -> void:
 	var res := _record_hit_and_notify(ZenoEnums.Hand.RIGHT, minf(_cycle_elapsed_s, 1.8), 2.5, true)

@@ -67,6 +67,14 @@ func get_reach_debug_points() -> Array[Vector3]:
 	out.append_array(_right_waypoints)
 	return out
 
+func get_practice_hand_position(hand: int, phase: float) -> Vector3:
+	var waypoints := _left_waypoints if hand == ZenoEnums.Hand.LEFT else _right_waypoints
+	if waypoints.size() < 2:
+		return Vector3.INF
+	var distance := practice_motion_progress(phase) * float(waypoints.size() - 1)
+	var segment := mini(int(distance), waypoints.size() - 2)
+	return waypoints[segment].lerp(waypoints[segment + 1], distance - float(segment))
+
 func _on_start() -> void:
 	_reset_two_set_state()
 	_left_primed = false

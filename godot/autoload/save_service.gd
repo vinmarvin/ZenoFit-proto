@@ -121,6 +121,8 @@ func load_settings() -> Dictionary:
 		"hud_distance_m": 1.65,
 		"hud_scale": 1.0,
 		"target_distance_offset_m": 0.0,
+		"board_smash_practice_completed": false,
+		"completed_exercise_practices": {},
 		"display_refresh_hz": 72
 	}
 	var path := get_settings_path()
@@ -136,6 +138,8 @@ func load_settings() -> Dictionary:
 			if defaults.has(k):
 				defaults[k] = parsed[k]
 	defaults["language"] = ZenoI18n.normalize_language(String(defaults.get("language", ZenoI18n.LANG_EN)))
+	if not defaults["completed_exercise_practices"] is Dictionary:
+		defaults["completed_exercise_practices"] = {}
 	defaults["display_refresh_hz"] = 90 if int(defaults.get("display_refresh_hz", 72)) >= 85 else 72
 	return defaults
 

@@ -18,7 +18,7 @@ Run headless without OpenXR hardware before committing any change to `godot/`:
 godot --headless --xr-mode off --path /home/ramirez/XR-FP/godot -s res://tests/run_acceptance_tests.gd
 ```
 
-Expected exit code: **`0`**, summary **`TOTAL PASSED: 230 | TOTAL FAILED: 0`**, with zero GDScript compile errors and zero leaked `ObjectDB` instances.
+Expected exit code: **`0`**, summary **`TOTAL PASSED: 247 | TOTAL FAILED: 0`**, with zero GDScript compile errors and zero leaked `ObjectDB` instances.
 
 To verify `main.tscn` and all autoload singletons boot cleanly in Desktop Simulator mode:
 
@@ -28,7 +28,7 @@ godot --headless --xr-mode off --path /home/ramirez/XR-FP/godot --quit-after 2
 
 ---
 
-## 2. Acceptance Suite Breakdown (`230` Assertions across `26` Test Groups)
+## 2. Acceptance Suite Breakdown (`247` Assertions across `28` Test Groups)
 
 | Test Function (`ZenoAcceptanceSuite`) | Test ID(s) | Assertions | What It Verifies |
 | :--- | :--- | :---: | :--- |
@@ -58,4 +58,6 @@ godot --headless --xr-mode off --path /home/ramirez/XR-FP/godot --quit-after 2
 | `test_round_pacing_wind_down_and_rep_goals` | `PACING`, `WIND-DOWN` | 7 | Only Board Smash & Orbit Flow are timed; every rep-based exercise has a single / Quick Break goal (Quick Break smaller); two-set `2 × 10` / `2 × 6`; a timed round at `0 s` enters wind-down (still `ROUND_PLAY`) and the `4.5 s` cap ends it; rep-based rounds ignore the clock and end on completion; Board Smash resolves its last board and spawns nothing new while winding down; Sky Reach completes exactly at its rep goal. |
 | `test_exercise_tuning_v11` | `EX-01`, `EX-03`, `EX-05`, `EX-06`, `EX-07`, `EX-08`, `EX-09`, `EX-10`, `EX-11`, `HAND-MARKER`, `SWORD-PROPS` ×2, `SWORD-POSE`, `BELL-RIG`, `BELL-ROPE`, `HOOP-PROPS`, `HOOP-FEEDBACK`, `EX-01-REACH` | 23 | 160 random Board Smash spawns: Cross boards sit across the midline (`|x| 0.10–0.30 m`), all others on their hand's side (`|x| >= 0.05 m`); heights in band (`-0.02 .. 0.18 m`, High up to `0.24 m`); per-pattern depth inside calibrated reach with the palm (at contact) within arm length; Straight palm `>= rf × (k − 0.10)`, Long Jab reaches `>= 0.80 rf` but never past `0.85 rf`, Cross reaches `>= 0.20 m` across (`EX-01-REACH`); all 6 strikes appear on Standard; Gentle uses only Straight / Cross / Long Jab / High and a lower punch-speed threshold; Torso Twist `>= 42°` (Standard); Horizon Gaze `> 52°`; Sky Reach lift `>= 0.50 m` and ring `z >= 0.40 m`; Wrist Twist accepts a roll `18°` short with `6 cm` palm drift; Shoulder Press wide + vertical; Bicep Curl starts low and ends near the shoulder; Lateral Raise is a rising outward arc to shoulder height; Arm Circles rings out at the side at shoulder height with small radius; a `MeditationHoop.glb` `MeditationHoopProp` frames each ring (Mint/Amber inlay, plane perpendicular to the arm, centre line `0.051 m` outside the traced circle, outer radius `< 0.22 m`) (`HOOP-PROPS`); circling forward on the ring brightens the inlay, leaves a firefly trail and the chevrons point the Set 1 way (`HOOP-FEEDBACK`); hand markers Mint/Amber match the boards; Bicep Curl (red oak) and Lateral Raise (white oak) spawn a `Bokken.glb` `WoodenSwordProp` in each hand with a hand-tinted tsuba plus ghost-sword end targets (`SWORD-PROPS`); the curl blade points forward-up with the arm low and back over the shoulder, splayed away from the face, at the top (`SWORD-POSE`); Shoulder Press spawns the `BellRig.glb` `BellRopeRig` with hand-tinted grips on both ropes, the bell `>= 0.30 m` above and in front of the press top (`BELL-RIG`); a hand held on the start ring latches its grip (`< 0.02 m`), the rope tube mesh is built, and a landed rep swings the bell (`BELL-ROPE`). |
 | `test_endless_mode_and_zero_scoring` | `MODE-SELECT`, `ENDLESS-RUN`, `ENDLESS-NO-SCORE`, `ENDLESS-TWO-SET`, `ENDLESS-PERSIST`, `ENDLESS-QUICK-BREAK` | 6 | Pre-game `MODE_SELECT` opens before `Quick Break` and single exercises and returns cleanly on Back; single-exercise Endless runs past `300 s` without winding down or terminating until paused; Endless mechanics record `0` score/hits/streaks, omit `+pts` cues, never terminate at rep goals, and cycle two-set `Set 1 -> Set 2 -> Set 1` continuously; finishing an Endless session writes `0` score/Personal Best/session records; Endless Quick Break streams past Round 5 into Round 8+ with safe non-consecutive `Level B` transitions. |
-| **Total** | | **230** | **All passing (`TOTAL FAILED: 0`)** |
+| `test_board_smash_practice` | `BOARD-PRACTICE` | 5 | First-run entry, skip and retry, animated ghost and active hand, rejection of slow or simulated hits, valid unscored punch, saved completion, and replay from preview. |
+| `test_exercise_practices` | `EXERCISE-PRACTICE`, `PRACTICE-LEGACY`, `PRACTICE-QUICK-BREAK` | 12 | Preview and first-round entry for the other ten exercises, valid guided movements in every hand mode with isolated scoring, backwards-compatible Board Smash completion, and per-exercise persistence and skip behavior in a Quick Break playlist. |
+| **Total** | | **247** | **All passing (`TOTAL FAILED: 0`)** |

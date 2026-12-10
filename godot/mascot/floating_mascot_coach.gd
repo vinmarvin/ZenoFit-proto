@@ -128,7 +128,7 @@ static func compute_fov_safe_anchor(state: int, hud_dist_m: float) -> Dictionary
 		var preview_z := clampf(hud_dist_m - 0.14, 1.40, 2.05)
 		var px := -minf(0.34, preview_z * tan(deg_to_rad(18.0)))
 		return {"pos": Vector3(px, -0.02, preview_z), "scale": 0.145, "facing_deg": 16.0}
-	if state == ZenoEnums.AppState.ROUND_INTRO or state == ZenoEnums.AppState.ROUND_PLAY or state == ZenoEnums.AppState.ROUND_OUTRO:
+	if state in [ZenoEnums.AppState.ROUND_INTRO, ZenoEnums.AppState.ROUND_PLAY, ZenoEnums.AppState.ROUND_OUTRO, ZenoEnums.AppState.EXERCISE_PRACTICE]:
 		var play_z := maxf(1.65, hud_dist_m)
 		var rx := minf(0.60, play_z * tan(deg_to_rad(20.0)))
 		return {"pos": Vector3(rx, 0.02, play_z), "scale": 0.145, "facing_deg": -20.0}
@@ -220,6 +220,7 @@ func set_demo_exercise(exercise_id: int) -> void:
 func _on_state_changed(_prev: int, next_state: int) -> void:
 	is_idle_menu = (
 		next_state != ZenoEnums.AppState.EXERCISE_PREVIEW
+		and next_state != ZenoEnums.AppState.EXERCISE_PRACTICE
 		and next_state != ZenoEnums.AppState.ROUND_INTRO
 		and next_state != ZenoEnums.AppState.ROUND_PLAY
 		and next_state != ZenoEnums.AppState.ROUND_OUTRO
@@ -229,7 +230,8 @@ func _on_state_changed(_prev: int, next_state: int) -> void:
 	elif next_state == ZenoEnums.AppState.RESULTS:
 		cheer_reaction_timer_s = 1.4
 		_show_brief_bubble(ZenoI18n.pick("Nice work!", "Kerja bagus!"), 2.5)
-	elif next_state == ZenoEnums.AppState.ROUND_PLAY:
+	elif next_state == ZenoEnums.AppState.ROUND_PLAY or next_state == ZenoEnums.AppState.EXERCISE_PRACTICE:
+		bubble_timer_s = 0.0
 		if _speech_label != null:
 			_speech_label.visible = false
 
