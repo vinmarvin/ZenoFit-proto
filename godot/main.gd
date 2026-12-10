@@ -37,6 +37,8 @@ var _exercise_practice_guide: ExercisePracticeGuide
 const COL_LEFT_RAY := Color(0.45, 0.92, 0.80)
 const COL_RIGHT_RAY := Color(0.98, 0.80, 0.42)
 const UI_CLICK_COOLDOWN_S := 0.22
+## Frames slower than this are logged as "[Hitch]" (logcat only): ~3 frames at 72 Hz.
+const HITCH_LOG_MS := 40.0
 ## Credits screen: thumbstick push past this dead zone scrolls the list, up to this speed.
 const CREDITS_STICK_DEADZONE := 0.25
 const CREDITS_STICK_SPEED_PX_S := 900.0
@@ -127,12 +129,23 @@ func _ready() -> void:
 	GameFlow.complete_boot()
 	_start_shader_warmup()
 
+## Play-test diagnostic (never shown in VR): `adb logcat -s godot | grep Hitch`.
+func _log_hitch(delta: float) -> void:
+	var ms := delta * 1000.0
+	if ms >= HITCH_LOG_MS:
+		var st := GameFlow.current_state
+		var label: String = ZenoEnums.AppState.keys()[st]
+		if st == ZenoEnums.AppState.EXERCISE_PRACTICE or st == ZenoEnums.AppState.ROUND_PLAY:
+			var ex := GameFlow.practice_exercise_id if st == ZenoEnums.AppState.EXERCISE_PRACTICE else GameFlow.get_current_exercise_id()
+			label += " " + str(ZenoEnums.ExerciseId.keys()[ZenoEnums.ExerciseId.values().find(ex)])
+		print("[Hitch] %.0f ms frame (%s)" % [ms, label])
+
 ## Builds every exercise's demo + round props once, off-screen in the XR view, and keeps their
 ## materials for the session so practice demos no longer recompile shaders on their first frame.
 func _start_shader_warmup() -> void:
 	var warmup := ZenoShaderWarmup.new()
 	xr_camera.add_child(warmup)
-	warmup.start(_instantiate_exercise, SessionDraw.get_all_exercises(), GameFlow.profile, GameFlow.body_frame, GameFlow.get_current_preset())
+	warmup.start(_instantiate_exercise, SessionDraw.get_all_exercises(), GameFlow.profile, GameFlow.body_frame, GameFlow.get_current_preset(), Platform.is_rendering_ready)
 
 ## WorldEnvironment, DirectionalLight3D, StaticSeatedReferencePlatform, SessionArena,
 ## FloatingMascotCoach, WorldUI, hand models and menu rays live in main.tscn.
@@ -240,6 +253,7 @@ func _is_in_active_round() -> bool:
 	)
 
 func _process(delta: float) -> void:
+	_log_hitch(delta)
 	for h in [ZenoEnums.Hand.LEFT, ZenoEnums.Hand.RIGHT]:
 		var cd := float(_ui_click_cooldown_s.get(h, 0.0))
 		if cd > 0.0:
